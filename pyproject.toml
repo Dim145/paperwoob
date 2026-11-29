@@ -1,0 +1,119 @@
+[project]
+name = "paperwoob"
+dynamic = ["version"]
+description = "Self-hosted service that fetches documents from customer portals with woob and files them into Paperless-ngx."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [{ name = "paperwoob contributors" }]
+keywords = ["paperless-ngx", "woob", "self-hosted", "documents", "invoices"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Web Environment",
+    "Framework :: FastAPI",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business",
+]
+# Every runtime dependency must be justified in the commit that adds it.
+dependencies = [
+    "alembic>=1.16",     # schema migrations (spec 3.2)
+    "fastapi>=0.120",    # web framework (spec 3.2)
+    "sqlalchemy>=2.0.40", # ORM / SQLite access (spec 3.2)
+    "uvicorn>=0.38",     # ASGI server; no [standard] extras on purpose (smaller surface)
+    "woob==3.7",         # document fetching; core version is pinned in the image (WM-01)
+]
+
+[project.urls]
+Homepage = "https://github.com/Dim145/paperwoob"
+Issues = "https://github.com/Dim145/paperwoob/issues"
+Security = "https://github.com/Dim145/paperwoob/security/policy"
+
+[project.scripts]
+paperwoob = "paperwoob.cli:main"
+
+[dependency-groups]
+dev = [
+    "bandit>=1.8",
+    "httpx2>=2.16",      # required by starlette's TestClient (starlette >= 1.10)
+    "mypy>=1.18",
+    "pytest>=8.4",
+    "ruff>=0.14",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/paperwoob/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/paperwoob"]
+
+[tool.uv]
+# The image never downloads an interpreter: it uses the distro Python.
+python-downloads = "manual"
+# Supply-chain cooldown: never resolve a release younger than 7 days.
+exclude-newer = "7 days"
+
+# --------------------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",   # pycodestyle, pyflakes
+    "I",             # isort
+    "B",             # bugbear
+    "UP",            # pyupgrade
+    "S",             # flake8-bandit
+    "SIM",           # simplify
+    "RUF",           # ruff-specific
+    "N",             # naming
+    "PTH",           # prefer pathlib
+    "BLE",           # blind except
+    "T20",           # no print() outside the CLI
+    "PL",            # pylint subset
+]
+ignore = [
+    "PLR0913",  # many arguments are fine for explicit constructors
+    "PLR2004",  # magic values are fine in parsing code
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "S603", "PLC0415", "PLR2004", "T20"]
+"src/paperwoob/cli.py" = ["T20"]
+"src/paperwoob/db/migrations/**" = ["N999"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+# --------------------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+mypy_path = "src"
+packages = ["paperwoob"]
+
+[[tool.mypy.overrides]]
+module = ["woob.*"]
+ignore_missing_imports = true
+
+# --------------------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+filterwarnings = ["error"]
+
+# --------------------------------------------------------------------------- bandit
+[tool.bandit]
+exclude_dirs = ["tests"]

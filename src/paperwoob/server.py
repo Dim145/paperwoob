@@ -1,0 +1,103 @@
+"""``serve`` command: hardened startup sequence of the main process."""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import sys
+
+import uvicorn
+
+from paperwoob import __version__
+from paperwoob.config import ConfigError, Settings, load_settings, scrub_secret_environment
+from paperwoob.db.engine import create_db_engine
+from paperwoob.db.migrate import MigrationError, upgrade_to_head
+from paperwoob.hardening import harden_process
+from paperwoob.logging_setup import configure_logging, registry
+from paperwoob.storage import StorageError, prepare_data_dir
+from paperwoob.web.app import create_app
+
+logger = logging.getLogger("paperwoob")
+
+
+def _fail(message: str) -> int:
+    print(message, file=sys.stderr)  # noqa: T201 - operator-facing startup error
+    return 2
+
+
+def _register_secrets(settings: Settings) -> None:
+    """Make every configured secret maskable in logs (ES-06)."""
+    for key in settings.secret_keys:
+        registry.register(key.to_base64())
+    if settings.paperless_token is not None:
+        registry.register(settings.paperless_token.reveal())
+    for url in settings.apprise_urls:
+        registry.register(url.reveal())
+
+
+def _uvicorn_config(settings: Settings) -> uvicorn.Config:
+    app = create_app(settings, create_db_engine(settings.database_path))
+    trusted = [str(network) for network in settings.trusted_proxies]
+    return uvicorn.Config(
+        app,
+        # Inside the container; exposure is decided by the Docker port mapping.
+        host="0.0.0.0",  # noqa: S104  # nosec B104
+        port=settings.port,
+        # X-Forwarded-* are only honoured from the configured proxies (ES-27).
+        proxy_headers=bool(trusted),
+        forwarded_allow_ips=trusted or "",
+        server_header=False,
+        log_config=None,
+        access_log=True,
+        lifespan="on",
+        timeout_graceful_shutdown=20,
+    )
+
+
+def serve() -> int:
+    """Start paperwoob. Returns a process exit code."""
+    # 1. Protect the process before any secret is read (ES-13, ES-12).
+    try:
+        report = harden_process()
+    except OSError as exc:
+        return _fail(f"paperwoob cannot start: process hardening failed ({exc}).")
+
+    # 2. Configuration, then drop secrets from the environment.
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        return _fail(exc.render())
+    scrub_secret_environment()
+
+    configure_logging(settings.log_level.value)
+    _register_secrets(settings)
+    logger.info("paperwoob %s starting", __version__)
+    if not report.non_dumpable:
+        logger.warning("process could not be marked non-dumpable (not running on Linux)")
+
+    # 3. Storage and database.
+    try:
+        prepare_data_dir(settings.data_dir)
+        engine = create_db_engine(settings.database_path)
+        revision = upgrade_to_head(engine)
+        engine.dispose()
+    except StorageError as exc:
+        return _fail(f"paperwoob cannot start: {exc}")
+    except MigrationError as exc:
+        return _fail(f"paperwoob cannot start: {exc}")
+    except Exception:
+        # Logged (and therefore masked, ES-06) instead of an unfiltered traceback.
+        logger.critical("paperwoob cannot start: unexpected error", exc_info=True)
+        return 1
+    logger.info("database schema at revision %s", revision)
+
+    # 4. Signature checks of woob modules need gpgv (CT-02). Without it woob
+    # silently skips verification, so its absence is reported loudly; module
+    # installation refuses to proceed without it.
+    if shutil.which("gpgv") is None and shutil.which("gpgv2") is None:
+        logger.error("gpgv not found: woob module signatures cannot be verified")
+
+    # 5. Serve. uvicorn handles SIGTERM/SIGINT for a graceful shutdown (CT-10).
+    server = uvicorn.Server(_uvicorn_config(settings))
+    server.run()
+    return 0

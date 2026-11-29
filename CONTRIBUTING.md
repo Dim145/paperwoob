@@ -1,0 +1,77 @@
+# Contributing to paperwoob
+
+Thanks for your interest! This document explains how to work on paperwoob.
+
+## Ground rules
+
+- **Security requirements are blocking.** The specification identifies them
+  as `ES-*` (security) and `CT-*` (container). A change that weakens one of
+  them is not merged, even behind an option, unless it is disabled by default
+  and documented as risky.
+- **English everywhere** in the repository: code, comments, commit messages and
+  documentation. The web interface is translated into English (default) and
+  French.
+- **No personal data, no real credentials** in issues, tests, fixtures or logs.
+  Tests use generated values and fake woob modules; they never connect to a real
+  website.
+- **Keep dependencies minimal.** Every new runtime dependency must be justified
+  in the commit message.
+- **No home-made cryptography.** Use high-level primitives of vetted libraries.
+
+## Development setup
+
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Docker.
+
+```bash
+uv sync                     # creates .venv with runtime and dev dependencies
+uv run pytest               # unit and integration tests
+uv run ruff format .        # formatting
+uv run ruff check .         # lint
+uv run mypy                 # strict type checking
+uv run bandit -c pyproject.toml -r src
+```
+
+Run the service locally:
+
+```bash
+export PAPERWOOB_SECRET_KEY="$(uv run python -m paperwoob generate-key 2>/dev/null)"
+export PAPERWOOB_DATA_DIR="$PWD/.data" && mkdir -p -m 700 .data
+uv run python -m paperwoob serve
+```
+
+Build and check the image exactly like the CI does:
+
+```bash
+docker build -t paperwoob:dev .
+scripts/check-image.sh paperwoob:dev      # no shell, no setuid, gpgv, user…
+scripts/hardened-run.sh paperwoob:dev     # reference Compose file, read-only, no capability
+```
+
+## Database migrations
+
+Migrations live in `src/paperwoob/db/migrations/versions/` and are applied
+automatically at startup. To add one after changing `src/paperwoob/db/models.py`:
+
+```bash
+uv run alembic upgrade head
+uv run alembic revision --autogenerate --rev-id 0002 -m "describe the change"
+```
+
+Review the generated file: SQLite needs batch operations, and migrations must
+not import application types (they are frozen snapshots).
+
+## Commits and pull requests
+
+- Use [Conventional Commits](https://www.conventionalcommits.org/)
+  (`feat:`, `fix:`, `docs:`, `chore:`…), and reference the specification
+  requirement when relevant, e.g. `feat(vault): AES-GCM at rest (ES-01)`.
+- Keep pull requests focused. CI must pass: lint, types, tests, bandit,
+  CodeQL, pip-audit, gitleaks, hadolint, image checks, Trivy and the hardened
+  run.
+- Update `CHANGELOG.md` and the documentation in the same pull request.
+
+## Reporting a broken woob module
+
+paperwoob depends on woob modules, which are scrapers and break when websites
+change. Use the "Broken module" issue template, and never paste personal data:
+paperwoob can generate a sanitized bug report from the module page.

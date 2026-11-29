@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in paperwoob does not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not include any personal data**: no credentials, session cookies, document contents,
+        names, addresses, IBAN, social security numbers or screenshots showing them.
+        Logs produced by paperwoob mask secrets, but please re-read them before pasting.
+  - type: input
+    id: version
+    attributes:
+      label: paperwoob version
+      description: Shown in the footer of the web interface, or `docker run --rm <image> version`.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: NAS model or OS, CPU architecture, Docker version.
+      placeholder: Synology DS920+ (amd64), Docker 24
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (sanitized)
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed every personal data and secret from this report.
+          required: true

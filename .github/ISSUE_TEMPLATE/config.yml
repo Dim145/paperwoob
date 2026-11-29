@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/Dim145/paperwoob/security/advisories/new
+    about: Never report vulnerabilities in public issues.
+  - name: Bug in a woob module itself
+    url: https://gitlab.com/woob/woob/-/issues
+    about: Website-specific scraping bugs belong to the woob project; use the "Broken module" template here if you are unsure.

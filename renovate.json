@@ -1,0 +1,58 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "docker:pinDigests",
+    ":semanticCommitTypeAll(chore)"
+  ],
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "timezone": "Europe/Paris",
+  "labels": [
+    "dependencies"
+  ],
+  "minimumReleaseAge": "7 days",
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 6am on monday"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "woob core: one PR per release, never automerged (WM-01)",
+      "matchPackageNames": [
+        "woob"
+      ],
+      "groupName": null,
+      "automerge": false,
+      "labels": [
+        "dependencies",
+        "woob"
+      ],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Base images: the builder and the runtime must stay on the same Debian release; 3 days only, as digests mostly carry security fixes",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "docker.io/library/debian",
+        "gcr.io/distroless/python3-debian13"
+      ],
+      "groupName": "base images",
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "GitHub Actions stay pinned by full commit SHA (PK-05)",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github actions",
+      "minimumReleaseAge": "7 days"
+    }
+  ]
+}

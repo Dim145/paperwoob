@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Local data and secrets: never commit them
+.data/
+dev.db
+*.db
+*.db-wal
+*.db-shm
+.env
+*.env
+!deploy/paperwoob.env.example
+deploy/data/
+deploy/paperwoob.env
+
+# Tools
+graphify-out/
+.remember/
+.claude/settings.local.json
+.DS_Store
+.idea/
+.vscode/

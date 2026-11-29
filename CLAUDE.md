@@ -1,0 +1,122 @@
+# CLAUDE.md — paperwoob
+
+Guidance for Claude Code sessions working on this repository. The maintainer
+keeps the full specification (in French) privately; this file summarises its
+rules and tracks progress. Requirement ids (`EF-`, `WM-`, `ES-`, `CT-`, `PK-`)
+refer to that specification and are used in commits and docs.
+
+## What paperwoob is
+
+A self-hosted Docker service that logs in to customer portals with
+[woob](https://woob.tech/) modules implementing `CapDocument`, downloads new
+documents and uploads them to Paperless-ngx through its API, classified
+(correspondent, type, tags, storage path, custom fields), never twice.
+
+Architecture (spec 3): one main process (PID 1, uvicorn: FastAPI + Jinja2 +
+HTMX UI, `/api/v1`, APScheduler, vault, woob management, Paperless client)
+holds the master key and **never runs woob module code**. Every sync, login or
+module-parameter read runs in an ephemeral, self-confined **worker**
+(`python -m paperwoob.worker`, JSON length-prefixed over stdin/stdout, secrets
+only via stdin). SQLite in `/data`, transit files in `/tmp` (tmpfs). No Redis,
+no queue, no extra container.
+
+## Non-negotiable rules
+
+- **Security requirements (`ES-*`, `CT-*`) are blocking.** A milestone is not
+  done while one that concerns it is neither satisfied nor explicitly deferred
+  below with a justification validated by the maintainer.
+- When a feature conflicts with security, choose security and say so.
+- Verify every woob or Paperless API in the installed source/docs before using
+  it; never trust memory. Record findings in `docs/woob-notes.md`.
+- If a requirement proves infeasible or much costlier than expected, stop and
+  propose an alternative instead of working around it silently.
+- No home-made crypto; pinned, vetted libraries only.
+- Never commit a secret, even for tests (fake modules use generated values).
+  Automated tests never connect to a real website.
+- Minimal dependencies; justify each new runtime dependency in its commit.
+- English for code, comments, commits and docs. UI in English (default) and
+  French, user-selectable.
+- Safest defaults everywhere, including deployment examples.
+
+## Commands
+
+```bash
+uv sync                                   # dev environment (.venv)
+uv run pytest                             # tests (local port binding needed for CLI tests)
+uv run ruff format . && uv run ruff check . && uv run mypy
+uv run bandit -c pyproject.toml -r src
+semgrep scan --config auto --error src tests scripts .github Dockerfile
+docker build -t paperwoob:dev .
+scripts/check-image.sh paperwoob:dev      # CT-01/02/04/06 static checks
+scripts/hardened-run.sh paperwoob:dev     # reference Compose file, J0 deliverable
+uv run alembic revision --autogenerate --rev-id NNNN -m "..."   # new migration
+```
+
+Layout: `src/paperwoob/` (`config.py`, `sensitive.py`, `hardening.py`,
+`logging_setup.py`, `storage.py`, `db/`, `web/`, `server.py`, `cli.py`),
+`tests/`, `deploy/compose.yaml` (reference hardened deployment, used by CI),
+`docs/` (threat model, hardening, ADRs, woob notes, security checklist,
+design tokens).
+
+## Working process
+
+- Each milestone ends with passing tests and a commit, then **a review pause**
+  in two passes before starting the next one:
+  1. tools: semgrep (plus ruff/mypy/bandit/hadolint/gitleaks/trivy);
+  2. a manual review hunting for bugs and security issues.
+- Keep `docs/security-checklist.md`, `CHANGELOG.md` and this file current.
+- After modifying code, run `graphify update .` (see below).
+- UI work follows the Figma design described in `docs/design.md` (tokens,
+  screens, node ids). Use the design skills available in the session.
+
+## Milestones
+
+| Milestone | Scope | Status |
+|---|---|---|
+| J0 | Skeleton, base image ADR, hardened image, config, master key + `generate-key`, DB + migrations, `/healthz`, base CI | **done** (2026-11-29) |
+| J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | next |
+| J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | |
+| J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | |
+| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | |
+| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
+| J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
+
+## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
+
+- Name `paperwoob`, repository `github.com/Dim145/paperwoob`, image
+  `ghcr.io/dim145/paperwoob`.
+- License MIT.
+- Default schedule weekly (`0 6 * * 1`).
+- TOTP optional but strongly suggested by the setup wizard; to be made
+  mandatory when exposed through a reverse proxy / proxy auth mode.
+- Base image: distroless Python 3.13 on Debian 13 + `gpgv` (ADR 0001).
+
+## Deferred security items (awaiting maintainer validation)
+
+| Item | Deferred to | Justification |
+|---|---|---|
+| CT-03 `rotate-key` command | J1 | Needs the vault; nothing is encrypted before J1 |
+| CT-10 reaping of child processes | J1 | No child process exists before the workers |
+| ES-60 private vulnerability reporting | GitHub repo creation | Repository settings, not code |
+
+## Verified woob facts (details in `docs/woob-notes.md`)
+
+- woob silently **skips signature checks without `gpg`/`gpgv`** → image ships
+  `gpgv`; installs must fail closed.
+- woob trusts a new keyring on first use (SHA-1 prompt, auto-accepted when
+  non-interactive) → paperwoob pins the keyring SHA-256 and refuses mismatches.
+- woob extracts module tarballs with `tarfile.extractall()` without a filter →
+  paperwoob must verify, then extract with the `data` filter in staging.
+- `Woob(workdir=..., datadir=...)` accepts explicit directories (WM-03).
+
+## graphify
+
+This project has a knowledge graph at `graphify-out/` with god nodes,
+community structure and cross-file relationships.
+
+- For codebase questions, first run `graphify query "<question>"` when
+  `graphify-out/graph.json` exists. Use `graphify path "<A>" "<B>"` for
+  relationships and `graphify explain "<concept>"` for focused concepts.
+- If `graphify-out/wiki/index.md` exists, use it for broad navigation.
+- Read `graphify-out/GRAPH_REPORT.md` only for broad architecture reviews.
+- After modifying code, run `graphify update .` (AST-only, no API cost).

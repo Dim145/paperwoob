@@ -1,0 +1,10 @@
+# Override applied on top of deploy/compose.yaml by scripts/hardened-run.sh.
+# It only replaces what cannot be used as-is in CI (image, env file, published
+# address); every hardening option comes unchanged from the reference file.
+services:
+  paperwoob:
+    image: ${PAPERWOOB_IMAGE:?set PAPERWOOB_IMAGE}
+    env_file: !override
+      - ${PAPERWOOB_ENV_FILE:?set PAPERWOOB_ENV_FILE}
+    ports: !override
+      - "127.0.0.1:${PAPERWOOB_HOST_PORT:-18080}:8080"

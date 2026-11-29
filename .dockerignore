@@ -1,0 +1,7 @@
+# Only what the Dockerfile copies is sent to the build context.
+*
+!pyproject.toml
+!uv.lock
+!src/paperwoob/**
+**/__pycache__
+**/*.pyc

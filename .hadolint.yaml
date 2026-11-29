@@ -1,0 +1,8 @@
+failure-threshold: warning
+trustedRegistries:
+  - docker.io
+  - gcr.io
+  - ghcr.io
+# DL3008 (pin apt package versions) is ignored inline only: the builder base
+# image is pinned by digest and Debian removes superseded versions from its
+# mirrors, so version pins would break every security update.
