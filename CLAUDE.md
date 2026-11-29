@@ -82,8 +82,8 @@ design tokens).
 | J0 | Skeleton, base image ADR, hardened image, config, master key + `generate-key`, DB + migrations, `/healthz`, base CI | **done** (2026-11-29) |
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
-| J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29), review pending |
-| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | |
+| J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
+| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | next |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
@@ -126,7 +126,7 @@ design tokens).
 - Consumption tasks are followed after the website session is closed (default
   5 minutes in the CLI); unfinished ones are checked at the next run.
 
-## Decisions taken during J3 (to confirm with the maintainer)
+## Decisions taken during J3 (confirmed by the maintainer on 2026-11-29)
 
 - CSRF origin check: pages send `Referrer-Policy: no-referrer` (ES-26), so
   browsers post with `Origin: null`; `Sec-Fetch-Site: same-origin` is then
@@ -136,6 +136,26 @@ design tokens).
 - An expired installation token is replaced and logged again on demand.
 - Interface language is a global setting (single administrator).
 - Semgrep: two non-applicable registry rules excluded in `scripts/semgrep.sh`.
+
+## J4 plan (prepared 2026-11-29, not started)
+
+Facts in `docs/woob-notes.md` ("Repositories, index and installation").
+
+1. `paperwoob.modules` package: fetch `modules.list` and `trusted.gpg(.sig)`
+   with httpx (no woob browser in the main process), refuse a keyring whose
+   SHA-256 differs from the pinned one, refuse everything without `gpgv`.
+2. Catalogue (WM-20): parse the index (bounded, untrusted), store in
+   `repositories`/`modules`, mark modules whose `woob_spec` excludes the core.
+3. Install/update (WM-21..26): download tarball + `.sig`, `gpgv` check,
+   extract with the `data` filter in staging, integrity manifest (SHA-256 per
+   file), keep the previous archive, atomic swap, `module_events` + audit.
+4. Freeze, rollback, update policy (`auto`/`notify`/`off`, per module),
+   integrity re-check before each worker start (`module_tampered`).
+5. Parameter evolution (WM-34): compare declared fields before/after an
+   update in a worker; accounts move to `config_review`.
+6. Diagnostics mode (section 4.7), re-authenticated, one-time archive.
+7. Modules page per Figma 8:114; third-party/unsigned repositories behind
+   their flags and re-authentication (WM-12, WM-13).
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

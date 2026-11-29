@@ -153,10 +153,44 @@ cross-checks the pinned keyring SHA-256 against real signed artefacts.
 - The tarballs contain `__pycache__/` directories: the installer (J4) must
   drop them and only keep sources in the integrity manifest.
 
+## Repositories, index and installation (J4) — verified in woob 3.7
+
+`woob/core/repositories.py`:
+
+- **Index**: `<repository>/modules.list`, an INI file. The `DEFAULT` section
+  holds `name`, `update` (`YYYYmmddHHMM` as an integer), `maintainer`,
+  `signed`, `key_update`, `obsolete` and optionally `url`. Each other section
+  is a module: `version` (integer, `YYYYmmddHHMM`), `capabilities` and
+  `dependencies` (space separated), `description`, `maintainer`, `license`,
+  `icon`, `woob_spec`.
+- **Core requirement (WM-02)**: `woob_spec` is a PEP 440 `SpecifierSet`;
+  `_install_one_module` refuses a module whose spec does not contain the
+  running core version (`ModuleInstallError`). paperwoob must show such
+  modules as "needs a newer woob" rather than failing at install time.
+- **Files**: module tarball `<repository url>/<name>.tar.gz`, detached
+  signature `<name>.tar.gz.sig` checked with the repository keyring
+  (`Keyring.is_valid(data, sig)`), icon `<name>.png` (unsigned: serve it with
+  `image/png` only after checking the PNG signature and size, ES-28).
+- **Source list**: one URL per line in `sources.list`; `%(version)s` is
+  replaced by the core major version.
+- **Priority (WM-14)**: `get_all_modules_info()` walks the repositories in
+  *reverse* order and keeps the first name seen: when a module exists in
+  several repositories, **the last repository of the source list wins**.
+  paperwoob's `priority` column must reproduce this explicitly.
+- **Installation**: the module directory is **deleted before** the new
+  tarball is extracted (no rollback in woob), extraction uses
+  `tarfile.extractall()` without filter, then `compile_dir()` writes
+  `__pycache__` and `versions.list` records the version. paperwoob keeps the
+  previous archive itself (rollback), verifies the signature, extracts with
+  the `data` filter in staging, excludes `__pycache__` from the integrity
+  manifest (or compiles before computing it) and swaps directories
+  atomically.
+- A previously signed repository cannot become unsigned
+  (`RepositoryUnavailable`), and an `obsolete` index means the core is too
+  old.
+
 ## Still to verify
 
 | Item | Milestone |
 |---|---|
-| How the index exposes modules requiring a newer core (WM-02) | J4 |
-| Repository priority semantics when a module exists in several repositories (WM-14) | J4 |
 | Landlock on the maintainer's NAS kernels (Synology often lacks it) | after J2 |
