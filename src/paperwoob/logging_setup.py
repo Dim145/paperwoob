@@ -183,3 +183,6 @@ def configure_logging(level: str = "INFO") -> None:
 
     for name in _NOISY_LOGGERS:
         logging.getLogger(name).setLevel(max(logging.INFO, logging.getLevelName(level)))
+    # One INFO line per Paperless request is noise (and lists every document id).
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(max(logging.WARNING, logging.getLevelName(level)))

@@ -5,7 +5,7 @@ requirement (ES-62). It is reviewed before each minor release and its result is
 copied into the release notes. Status values: **done**, **partial** (what is
 missing is stated), **planned** (milestone).
 
-Last review: milestone J1, 2026-11-29.
+Last review: milestone J2, 2026-11-29.
 
 ## Secrets and encryption
 
@@ -44,17 +44,17 @@ Last review: milestone J1, 2026-11-29.
 | ES-26 | Strict CSP and security headers, HSTS over HTTPS | done | `paperwoob.web.middleware`, `tests/test_web.py`, checked in the hardened run |
 | ES-27 | `Host` validation; `X-Forwarded-*` only from trusted proxies | done | Host middleware (only `/healthz` exempt); uvicorn `forwarded_allow_ips` limited to `PAPERWOOB_TRUSTED_PROXIES` |
 | ES-28 | External data untrusted, autoescape, strict icon content types | planned (J3) | |
-| ES-29 | Server-side validation, restricted title formatter | planned (J2/J3) | |
+| ES-29 | Server-side validation, restricted title formatter | partial | Restricted title formatter: only EF-23 variables, no attribute/index access or conversion, safe strftime specs only (injection tests); form validation in J3 |
 | ES-30 | Append-only audit log | partial | SQLite triggers reject UPDATE and DELETE of rows younger than 30 days (`tests/test_db.py`); events recorded from J3 |
 
 ## Paperless, personal data, network
 
 | Id | Requirement | Status | Evidence / notes |
 |---|---|---|---|
-| ES-31 | Least-privileged Paperless user, admin-rights warning | planned (J2) | |
-| ES-32 | TLS always verified, private CA support | partial | `PAPERWOOB_CA_BUNDLE` validated; client in J2 |
-| ES-40 | Data minimisation in the database | done | Schema (spec section 9) has no amount nor content columns |
-| ES-41 | Documents only in tmpfs, never in logs | partial | Worker and transit directories in `/tmp`, removed after processing (test); Paperless sink in J2 |
+| ES-31 | Least-privileged Paperless user, admin-rights warning | partial | `paperless check` (side-effect-free probes when `ui_settings` is not readable), admin detection, step-by-step guide in `docs/hardening.md`; verified against Paperless-ngx 3.5.1 in the e2e test. Daily re-check in J5 |
+| ES-32 | TLS always verified, private CA support | done | System trust store + optional CA bundle, no option to disable verification, redirects refused, environment proxies ignored for Paperless, plain-HTTP warning for non-local hosts (tests) |
+| ES-40 | Data minimisation in the database | done | Schema has no amount nor content columns; invoice amounts only travel to Paperless custom fields (test) |
+| ES-41 | Documents only in tmpfs, never in logs | done | Worker and transit directories in `/tmp`, removed right after upload or failure (tests) |
 | ES-42 | Notifications without personal data | planned (J5) | |
 | ES-43 | Retention periods applied | partial | Settings validated (audit ≥ 30 days); purge jobs in J5 |
 | ES-50 | Only required outbound connections, no telemetry | done | No outbound connection exists yet |

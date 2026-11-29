@@ -59,6 +59,8 @@ class ErrorKind(StrEnum):
     CONFIG_REVIEW = "config_review"
     PAPERLESS_UNREACHABLE = "paperless_unreachable"
     PAPERLESS_AUTH = "paperless_auth"
+    #: Paperless refused one document (validation error, failed consumption).
+    PAPERLESS_REJECTED = "paperless_rejected"
     UNSUPPORTED_FORMAT = "unsupported_format"
 
 

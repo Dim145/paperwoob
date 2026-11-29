@@ -24,6 +24,7 @@ dependencies = [
     "alembic>=1.16",      # schema migrations (spec 3.2)
     "cryptography>=46",   # AES-256-GCM + HKDF for the vault (spec 3.2, ES-01, ES-07)
     "fastapi>=0.120",     # web framework (spec 3.2)
+    "httpx>=0.28",        # Paperless API client: timeouts, TLS verification (spec 3.2)
     "sqlalchemy>=2.0.40", # ORM / SQLite access (spec 3.2)
     "uvicorn>=0.38",      # ASGI server; no [standard] extras on purpose (smaller surface)
     "woob==3.7",          # document fetching; core version is pinned in the image (WM-01)
@@ -43,6 +44,7 @@ dev = [
     "httpx2>=2.16",      # required by starlette's TestClient (starlette >= 1.10)
     "mypy>=1.18",
     "pytest>=8.4",
+    "respx>=0.22",       # mocks httpx in Paperless client tests (spec 3.2, 12.1)
     "ruff>=0.14",
 ]
 
@@ -89,7 +91,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S108", "S603", "PLC0415", "PLR2004", "PLR0917", "T20"]
+"tests/**" = ["S101", "S105", "S106", "S108", "S603", "PLC0415", "PLR2004", "PLR0917", "RUF001", "T20"]
 "src/paperwoob/cli.py" = ["T20"]
 "src/paperwoob/db/migrations/**" = ["N999"]
 

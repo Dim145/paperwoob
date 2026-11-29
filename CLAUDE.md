@@ -50,6 +50,7 @@ docker build -t paperwoob:dev .
 scripts/check-image.sh paperwoob:dev      # CT-01/02/04/06 static checks
 scripts/hardened-run.sh paperwoob:dev     # reference Compose file + CLI sync (J0/J1 deliverables)
 scripts/linux-run.sh                      # test suite in a hardened Linux container (macOS dev)
+scripts/e2e-paperless.sh paperwoob:dev    # real Paperless-ngx 3.5.1 end to end (J2 deliverable)
 uv run alembic revision --autogenerate --rev-id NNNN -m "..."   # new migration
 ```
 
@@ -80,8 +81,8 @@ design tokens).
 |---|---|---|
 | J0 | Skeleton, base image ADR, hardened image, config, master key + `generate-key`, DB + migrations, `/healthz`, base CI | **done** (2026-11-29) |
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
-| J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | next |
-| J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | |
+| J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
+| J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | next |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
@@ -104,7 +105,7 @@ design tokens).
 | CT-10 reaping of child processes | J1 | No child process before the workers | yes — delivered in J1 |
 | ES-60 private vulnerability reporting | GitHub repo creation | Repository settings, not code | yes (2026-11-29) |
 
-## Decisions taken during J1 (to confirm with the maintainer)
+## Decisions taken during J1 (confirmed by the maintainer on 2026-11-29)
 
 - Workers may only open TCP connections to ports 53, 80, 443 and the
   configured proxy ports (Landlock ABI 4+). Stronger than the spec; a site on
@@ -113,6 +114,19 @@ design tokens).
   (`_ssl_verify`, `_debug_dir`… are refused).
 - Each worker loads modules from exactly one directory; local unsigned
   directories (`--modules-dir`) require `PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES`.
+
+## Decisions taken during J2 (to confirm with the maintainer)
+
+- Supported Paperless: 3.x only (API version 10).
+- paperwoob looks up documents by SHA-256 before uploading (optional
+  `view_document`), since Paperless only rejects duplicates when
+  `CONSUMER_DELETE_DUPLICATES` is on.
+- Imported documents belong to the dedicated Paperless user; a Paperless
+  workflow gives them to humans (documented, not automated).
+- Consumption tasks are followed after the website session is closed (default
+  5 minutes in the CLI); unfinished ones are checked at the next run.
+
+## Verified Paperless facts: `docs/paperless-notes.md`
 
 ## Verified woob facts (details in `docs/woob-notes.md`)
 

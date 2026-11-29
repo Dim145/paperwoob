@@ -16,7 +16,9 @@ import os
 import shutil
 import signal
 import stat
-import subprocess  # nosec B404  # nosemgrep: workers use a fixed argv, no shell
+
+# Workers are started with a fixed argv, without a shell.
+import subprocess  # nosec B404  # nosemgrep
 import sys
 import tempfile
 import threading

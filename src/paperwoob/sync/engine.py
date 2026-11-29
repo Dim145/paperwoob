@@ -20,6 +20,7 @@ from typing import Any, Final
 from sqlalchemy import Engine, or_, select, update
 from sqlalchemy.orm import Session
 
+from paperwoob import settings_store
 from paperwoob.accounts import AccountService, backend_name
 from paperwoob.config import Settings
 from paperwoob.db.models import Account, Document, Run, Subscription
@@ -34,6 +35,7 @@ from paperwoob.enums import (
 )
 from paperwoob.logging_setup import redact
 from paperwoob.module_paths import ModuleNotInstalledError, module_dirs, resolve_module_dir
+from paperwoob.paperless.client import PaperlessError, PaperlessRejected
 from paperwoob.providers.base import ProviderError, RemoteDocument, RemoteSubscription
 from paperwoob.sync.sinks import DeliveryTarget, Sink
 from paperwoob.vault import Vault
@@ -84,6 +86,12 @@ class PlannedDocument:
     label: str
     date: str | None
     type: str | None
+    #: What the sink would do: computed title and classification (EF-34).
+    details: dict[str, object] = field(default_factory=dict)
+
+
+#: Name of the global Paperless alert (spec section 10).
+PAPERLESS_ALERT: Final = "paperless"
 
 
 @dataclass(slots=True)
@@ -182,6 +190,26 @@ class SyncEngine:
 
     # ------------------------------------------------------------------ entry point
 
+    def _preflight(
+        self, session: Session, accounts: AccountService, account: Account, asked: dict[str, str]
+    ) -> None:
+        if not account.enabled or account.status is AccountStatus.DISABLED:
+            raise SyncRefused(f"{account.name} is disabled")
+        if getattr(self.sink, "uses_paperless", False):
+            alert = settings_store.get_alert(session, PAPERLESS_ALERT)
+            if alert and alert.get("kind") == ErrorKind.PAPERLESS_AUTH.value:
+                # Section 10: every synchronisation waits until the token is fixed.
+                raise SyncRefused(
+                    "Paperless refused the API token: synchronisations are suspended "
+                    "until `paperless check` succeeds"
+                )
+        missing = [f for f in accounts.ask_fields(account) if not asked.get(f)]
+        if missing:
+            raise SyncRefused(
+                f"{account.name} has secrets requested at each connection "
+                f"({', '.join(missing)}): manual synchronisation only"
+            )
+
     def sync(
         self,
         account_name: str,
@@ -194,15 +222,7 @@ class SyncEngine:
         with Session(self.engine, expire_on_commit=False) as session:
             accounts = AccountService(session, self.vault)
             account = accounts.get(account_name)
-            if not account.enabled or account.status is AccountStatus.DISABLED:
-                raise SyncRefused(f"{account.name} is disabled")
-            ask_fields = accounts.ask_fields(account)
-            missing = [f for f in ask_fields if not (asked_secrets or {}).get(f)]
-            if missing:
-                raise SyncRefused(
-                    f"{account.name} has secrets requested at each connection "
-                    f"({', '.join(missing)}): manual synchronisation only"
-                )
+            self._preflight(session, accounts, account, asked_secrets or {})
             previous = self._acquire(session, account)
             run = Run(
                 account_id=account.id,
@@ -237,6 +257,19 @@ class SyncEngine:
                 )
                 account.needs_review = error.kind is ErrorKind.CONFIG_REVIEW
                 log.append(f"error: {error.kind.value}: {error.message}")
+            except PaperlessError as error:
+                # Global problem, not the account's: status unchanged, alert raised.
+                report.error = ProviderError(error.kind, error.message)
+                report.status = RunStatus.FAILED
+                accounts.set_status(
+                    account,
+                    previous if previous is not AccountStatus.SYNCING else AccountStatus.NEW,
+                    error.message,
+                )
+                settings_store.raise_alert(
+                    session, PAPERLESS_ALERT, error.kind.value, error.message
+                )
+                log.append(f"error: {error.kind.value}: {error.message}")
             except Exception:
                 report.status = RunStatus.FAILED
                 accounts.set_status(
@@ -251,6 +284,8 @@ class SyncEngine:
                 report.status = RunStatus.PARTIAL if failed else RunStatus.SUCCEEDED
                 account.consecutive_failures = 0
                 accounts.set_status(account, AccountStatus.OK)
+                if getattr(self.sink, "uses_paperless", False) and not dry_run:
+                    settings_store.clear_alert(session, PAPERLESS_ALERT)
             finally:
                 if not dry_run:
                     account.last_run_at = _now()
@@ -289,10 +324,15 @@ class SyncEngine:
             "known",
             "skipped",
             "unavailable",
+            "uploaded",
             "imported",
+            "duplicates",
+            "pending",
             "failed",
         ):
             counters[key] = 0
+        # Prepare the sink first: no website login if Paperless is unusable.
+        log.extend(f"warning: {w}" for w in self.sink.begin(session, account, dry_run=dry_run))
 
         transit_dir = Path(tempfile.mkdtemp(prefix="pw-transit-", dir=self.options.tmp_root))
         worker = WorkerSession(
@@ -340,6 +380,10 @@ class SyncEngine:
             log.extend(worker.log_lines)
             worker.stop()
             shutil.rmtree(transit_dir, ignore_errors=True)
+        if not dry_run:
+            # Follow Paperless consumption once the website session is closed.
+            for key, value in self.sink.finish(session, account).items():
+                counters[key] = counters.get(key, 0) + value
 
     def _upsert_subscription(
         self, session: Session, account: Account, remote: RemoteSubscription
@@ -412,6 +456,9 @@ class SyncEngine:
         if row.status in FINAL_STATUSES:
             counters["known"] += 1
             return
+        if row.status is DocumentStatus.UPLOADED:
+            # Already sent; its Paperless task is followed by the sink (EF-40).
+            return
         if types and doc.type not in types:
             row.status = DocumentStatus.SKIPPED
             counters["skipped"] += 1
@@ -427,6 +474,7 @@ class SyncEngine:
                     label=doc.label,
                     date=doc.date.isoformat() if doc.date else None,
                     type=doc.type,
+                    details=self.sink.describe(DeliveryTarget(account, sub, doc)),
                 )
             )
             return
@@ -462,13 +510,25 @@ class SyncEngine:
             row.sha256 = transit.sha256
             row.format = transit.format
             row.status = DocumentStatus.DOWNLOADED
-            delivery = self.sink.deliver(transit, DeliveryTarget(account.name, sub.label, doc))
+            delivery = self.sink.deliver(transit, DeliveryTarget(account, sub, doc))
         except ProviderError as error:
             if error.kind in _SESSION_ERRORS:
                 raise
             self._document_failed(row, error.kind, error.message)
             counters["failed"] += 1
             return
+        except PaperlessRejected as error:
+            # EF-43: refused by Paperless (format, validation): retried only manually.
+            self._document_failed(row, error.kind, error.message, permanent=True)
+            counters["failed"] += 1
+            return
+        except PaperlessError as error:
+            # Paperless itself is unavailable: not this document's fault (no attempt
+            # counted); it is downloaded again at the next run (criterion 10).
+            row.status = DocumentStatus.FAILED_TRANSIENT
+            row.error_kind = error.kind
+            row.error_message = error.message
+            raise
         except OSError as error:
             self._document_failed(row, ErrorKind.MODULE_ERROR, f"delivery failed: {error.strerror}")
             counters["failed"] += 1
@@ -480,18 +540,29 @@ class SyncEngine:
         row.status = delivery.status
         row.error_kind = None
         row.error_message = None
-        row.imported_at = _now()
-        counters["imported"] += 1
+        row.paperless_task_id = delivery.paperless_task_id
+        if delivery.paperless_document_id is not None:
+            row.paperless_document_id = delivery.paperless_document_id
+        if delivery.status is DocumentStatus.UPLOADED:
+            counters["uploaded"] += 1
+        else:
+            row.imported_at = _now()
+            key = (
+                "duplicates" if delivery.status is DocumentStatus.IMPORTED_DUPLICATE else "imported"
+            )
+            counters[key] += 1
         session.commit()
 
     @staticmethod
-    def _document_failed(row: Document, kind: ErrorKind, message: str) -> None:
+    def _document_failed(
+        row: Document, kind: ErrorKind, message: str, *, permanent: bool = False
+    ) -> None:
         # Only failures of this very document count (not session-level ones).
         row.attempts = (row.attempts or 0) + 1
         row.error_kind = kind
         row.error_message = message[:2000] if message else kind.value
         row.status = (
             DocumentStatus.FAILED_PERMANENT
-            if row.attempts >= MAX_ATTEMPTS
+            if permanent or row.attempts >= MAX_ATTEMPTS
             else DocumentStatus.FAILED_TRANSIENT
         )

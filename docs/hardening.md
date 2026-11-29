@@ -53,16 +53,37 @@ process in the container holds the environment containing the master key
   `PAPERWOOB_TRUSTED_PROXIES` so that `X-Forwarded-*` headers are honoured
   (they are ignored from any other address).
 
-## Paperless user with minimal permissions *(planned, milestone J2)*
+## Paperless user with minimal permissions (ES-31)
 
-Create a dedicated Paperless user for paperwoob and give it only:
+Never give paperwoob the token of an administrator. In Paperless-ngx 3.x:
 
-- add documents;
-- view tasks;
-- view correspondents, tags, document types, storage paths and custom fields;
-- create correspondents and tags, only if you want paperwoob to offer it.
+1. *Settings → Users & Groups → Add user* `paperwoob`: active, **not**
+   superuser, **not** staff, no group with more rights.
+2. Grant only these permissions:
+   - Document: *Add* — and *View* (optional: lets paperwoob detect documents
+     already in Paperless before uploading them);
+   - PaperlessTask: *View*;
+   - Correspondent, Tag, DocumentType, StoragePath, CustomField: *View*;
+   - Correspondent and Tag: *Add*, only if you want paperwoob to create missing
+     correspondents and the `paperwoob` tag itself. Otherwise create them
+     yourself, without owner, so that every user sees them.
+3. Log in once as `paperwoob` (or use the API) to create its API token, and
+   give that token to paperwoob (`PAPERWOOB_PAPERLESS_TOKEN` or
+   `paperless configure`).
+4. Run `paperless check`: it lists missing permissions and warns permanently
+   if the token has administration rights (checked again every day from
+   milestone J5).
 
-paperwoob warns permanently if its token has administrator rights.
+**Who sees the imported documents?** Paperless gives every document to the
+user who uploaded it: the `paperwoob` user. Superusers see everything; other
+users need a Paperless *workflow* — trigger "Consumption started", source "API
+upload" — whose action assigns the owner (or view permissions) you want. This
+keeps paperwoob's own rights minimal.
+
+Plain HTTP towards Paperless is accepted without warning only for local
+destinations (Docker service names, private addresses, `.lan`, `.home.arpa`…);
+use HTTPS otherwise. A private CA can be added with `PAPERWOOB_CA_BUNDLE`;
+certificate verification can never be disabled.
 
 ## Worker isolation
 

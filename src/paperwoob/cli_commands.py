@@ -12,7 +12,7 @@ import getpass
 import sys
 import unicodedata
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -33,10 +33,11 @@ from paperwoob.module_paths import (
     resolve_module_dir,
     validate_module_name,
 )
+from paperwoob.paperless.client import PaperlessError
 from paperwoob.providers.base import ConfigField, FieldKind, ModuleInfo, ProviderError, Question
 from paperwoob.storage import StorageError, prepare_data_dir
 from paperwoob.sync.engine import SyncBusy, SyncEngine, SyncRefused, worker_options
-from paperwoob.sync.sinks import LocalDirectorySink
+from paperwoob.sync.sinks import LocalDirectorySink, Sink
 from paperwoob.vault import Vault, VaultError
 from paperwoob.worker.client import InteractionHandler, WorkerSession
 
@@ -320,18 +321,30 @@ def cmd_account_check(args: argparse.Namespace) -> int:
     return 0 if result.valid else 1
 
 
-def cmd_sync(args: argparse.Namespace) -> int:
-    with context() as ctx:
-        with Session(ctx.engine) as session:
-            asked = _asked_secrets(AccountService(session, ctx.vault), args.name)
+def _sink(ctx: Context, args: argparse.Namespace, stack: ExitStack) -> Sink:
+    """Local directory with --output, Paperless otherwise."""
+    if args.output:
         output = Path(args.output)
         output.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return LocalDirectorySink(output)
+    from paperwoob.cli_paperless import paperless_client  # noqa: PLC0415
+    from paperwoob.sync.paperless_sink import PaperlessSink  # noqa: PLC0415
+
+    with Session(ctx.engine) as session:
+        client = stack.enter_context(paperless_client(ctx, session))
+    return PaperlessSink(client, poll_timeout=args.wait)
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    with context() as ctx, ExitStack() as stack:
+        with Session(ctx.engine) as session:
+            asked = _asked_secrets(AccountService(session, ctx.vault), args.name)
         try:
             engine = SyncEngine(
                 ctx.settings,
                 ctx.engine,
                 ctx.vault,
-                LocalDirectorySink(output),
+                _sink(ctx, args, stack),
                 extra_module_dirs=_extra_dirs(args),
             )
             report = engine.sync(
@@ -352,6 +365,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
     for planned in report.planned:
         when, kind = planned.date or "-", planned.type or "?"
         out(f"  would import: [{planned.subscription}] {when} {planned.label} ({kind})")
+        for key, value in planned.details.items():
+            out(f"      {key}: {value}")
     if report.error is not None:
         out(f"  error: {report.error.kind.value}: {report.error.message}")
         return 1
@@ -430,10 +445,13 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     check.set_defaults(func=cmd_account_check)
 
     sync = commands.add_parser(
-        "sync", parents=[modules_dir], help="synchronise an account to a directory"
+        "sync", parents=[modules_dir], help="synchronise an account to Paperless (or a directory)"
     )
     sync.add_argument("name")
-    sync.add_argument("--output", required=True, help="directory receiving the documents")
+    sync.add_argument("--output", help="write to this directory instead of Paperless")
+    sync.add_argument(
+        "--wait", type=float, default=300.0, help="seconds to follow Paperless tasks (default 300)"
+    )
     sync.add_argument("--dry-run", action="store_true", help="list what would be imported")
     sync.add_argument(
         "--non-interactive", action="store_true", help="fail instead of asking for 2FA"
@@ -444,6 +462,10 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "rotate-key", help="re-encrypt every secret with the first PAPERWOOB_SECRET_KEY"
     ).set_defaults(func=cmd_rotate_key)
 
+    from paperwoob.cli_paperless import register as register_paperless  # noqa: PLC0415
+
+    register_paperless(commands)
+
 
 def run(func: argparse.Namespace) -> int:
     try:
@@ -451,7 +473,7 @@ def run(func: argparse.Namespace) -> int:
     except CliError as exc:
         print(printable(f"error: {exc}"), file=sys.stderr)  # noqa: T201
         return 1
-    except (AccountError, ProviderError, VaultError) as exc:
+    except (AccountError, ProviderError, VaultError, PaperlessError) as exc:
         print(printable(f"error: {exc}"), file=sys.stderr)  # noqa: T201
         return 1
     return result

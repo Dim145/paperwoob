@@ -56,12 +56,17 @@ uv run python -m paperwoob account add Demo --module paperwoob_fake \
 uv run python -m paperwoob sync Demo --output ./export --modules-dir tests/woob_modules
 ```
 
+To synchronise into a real Paperless instead of a directory, configure it
+(`uv run python -m paperwoob paperless configure --url http://…` then
+`paperless check`) and drop `--output`.
+
 Build and check the image exactly like the CI does:
 
 ```bash
 docker build -t paperwoob:dev .
 scripts/check-image.sh paperwoob:dev      # no shell, no setuid, gpgv, user…
 scripts/hardened-run.sh paperwoob:dev     # reference Compose file, read-only, no capability
+scripts/e2e-paperless.sh paperwoob:dev    # real Paperless-ngx, least-privileged user
 ```
 
 ## Database migrations

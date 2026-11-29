@@ -1,0 +1,9 @@
+# Added on top of deploy/compose.yaml and tests/e2e/compose.ci.yaml by
+# scripts/e2e-paperless.sh: the fake woob module, as an unsigned local
+# directory (development setting, never in production).
+services:
+  paperwoob:
+    volumes:
+      - ${E2E_MODULES:?}:/modules:ro
+    environment:
+      PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES: "true"

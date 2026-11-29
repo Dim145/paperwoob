@@ -6,6 +6,30 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — milestone J2 (Paperless-ngx)
+
+- Paperless-ngx client (API v10, Paperless-ngx 3.x): upload with metadata,
+  task tracking, duplicate detection by SHA-256, metadata lists, creation of
+  correspondents/tags without auto-matching; TLS always verified, private CA,
+  no redirects, no environment proxy, plain-HTTP warning (EF-40 to EF-43,
+  ES-32).
+- Token check (ES-31): missing permissions and administration rights, with
+  side-effect-free probes when `/api/ui_settings/` is not readable.
+- Classification (EF-20 to EF-27): global type table, account and
+  subscription overrides, system and year tags, invoice custom fields
+  (amount, due date, number, period) and source id, restricted title
+  formatter (ES-29).
+- Paperless sink: uploads during the site session, consumption followed
+  afterwards, documents still being consumed checked at the next run;
+  Paperless failures raise a global alert, a refused token suspends every
+  synchronisation (section 10); no document is lost when Paperless stops
+  (criterion 10).
+- CLI: `paperless configure|check|list`, `mapping type-set|field-set…`,
+  `classify`, `settings`, and `sync` to Paperless by default.
+- End-to-end test against a real Paperless-ngx 3.5.1 with a least-privileged
+  user, run in CI.
+- New runtime dependency: `httpx` (Paperless client, imposed by the spec).
+
 ### Added — milestone J1 (vault, isolated workers, CLI synchronisation)
 
 - Vault: AES-256-GCM with HKDF sub-keys per purpose, ciphertexts bound to
