@@ -191,11 +191,16 @@ def proxy_ports(environ: dict[str, str] | os._Environ[str]) -> set[int]:
     return ports
 
 
+def _compat_dir() -> str:
+    """Shims for woob modules (e.g. a minimal ``jose``); workers only."""
+    return str(Path(__file__).resolve().parents[1] / "compat")
+
+
 def worker_environment(private_dir: Path, timezone: str) -> dict[str, str]:
     """Explicit, minimal environment: no PAPERWOOB_* variable, no secret (ES-11)."""
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "PYTHONPATH": _app_dir(),
+        "PYTHONPATH": os.pathsep.join((_app_dir(), _compat_dir())),
         "PYTHONSAFEPATH": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONUNBUFFERED": "1",

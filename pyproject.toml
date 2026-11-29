@@ -110,6 +110,11 @@ packages = ["paperwoob"]
 module = ["woob.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# Top-level package name inside the worker-only compat directory.
+module = ["paperwoob.compat.*"]
+disallow_untyped_defs = true
+
 # --------------------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 pythonpath = ["src"]

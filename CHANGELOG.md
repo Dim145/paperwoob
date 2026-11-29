@@ -6,6 +6,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — after J2
+
+- Support for the official `bouygues` woob module through a minimal,
+  worker-only `jose` shim (unverified token reading only), instead of
+  `python-jose`, which carries unfixed critical advisories.
+
 ### Added — milestone J2 (Paperless-ngx)
 
 - Paperless-ngx client (API v10, Paperless-ngx 3.x): upload with metadata,

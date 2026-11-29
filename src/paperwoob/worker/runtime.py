@@ -282,5 +282,8 @@ def main() -> int:
         write_frame(proto_out, Error(kind=ErrorKind.WORKER_FAILURE, message=str(exc)[:4000]))
         return 3
     _configure_logging(setup.log_level)
+    from paperwoob.compat import metadata as compat_metadata  # noqa: PLC0415
+
+    compat_metadata.install()  # shims such as the minimal ``jose`` (worker only)
     write_frame(proto_out, Ready(sandbox=report, python=sys.version.split()[0]))
     return _Server(proto_in, proto_out, setup, work_dir).serve()

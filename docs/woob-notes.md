@@ -141,9 +141,15 @@ cross-checks the pinned keyring SHA-256 against real signed artefacts.
 
 - Both declare `woob ~= 3.2` in their `requirements.txt` (compatible with 3.7).
 - **`bouygues` also requires `python-jose`**, only to read the claims of an
-  OpenID token without verifying it (`jwt.get_unverified_claims`). The image
-  does not ship it yet (decision pending: it pulls `ecdsa`, which has an
-  unfixed timing side-channel advisory, CVE-2024-23342).
+  OpenID token without verifying it (`jwt.get_unverified_claims`).
+  `python-jose` 3.5.0 has an unfixed critical advisory (CVE-2026-85394,
+  algorithm confusion when verifying) and pulls `ecdsa` (unfixed
+  CVE-2024-23342). Decision (maintainer, 2026-11-29): paperwoob ships a
+  minimal `jose` instead (`src/paperwoob/compat/jose`, on the workers'
+  `PYTHONPATH` only) providing unverified claim/header reading, and declares
+  an in-memory `python-jose` distribution in workers so that woob's
+  `requirements.txt` check passes without any `.dist-info` on disk (which
+  scanners would report). Verification/signing raise `JWTError`.
 - The tarballs contain `__pycache__/` directories: the installer (J4) must
   drop them and only keep sources in the integrity manifest.
 
