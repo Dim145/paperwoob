@@ -1,0 +1,16 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Two-factor authentication") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  {{ m.back("/security", "Security") }}
+  <h1 class="t-title">{{ _("Enable two-factor authentication") }}</h1>
+  <p class="t-summary">
+    {% if required %}{{ _("This instance requires a verification code from your phone at each login.") }}
+    {% else %}{{ _("At each login, paperwoob will also ask for a code from your phone.") }}{% endif %}
+  </p>
+</div>
+{% set action = "/security/totp" %}
+{% set skip_href = "" %}
+{% include "_totp_enroll.html" %}
+{% endblock %}

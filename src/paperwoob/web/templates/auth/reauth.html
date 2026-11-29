@@ -1,0 +1,30 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Confirm it is you") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1 class="t-title">{{ _("Confirm it is you") }}</h1>
+  <p class="t-summary">{{ _("This action is sensitive. Enter your password again; it stays valid for 5 minutes.") }}</p>
+</div>
+<div class="card"><div class="card-body">
+  {% if error %}<div class="alert alert-error" role="alert"><p>{{ error }}</p></div>{% endif %}
+  <form class="form" method="post" action="/reauth">
+    {{ m.csrf() }}
+    <input type="hidden" name="next" value="{{ next }}">
+    <div class="field">
+      <label for="f-password">{{ _("Password") }}</label>
+      <input type="password" id="f-password" name="password" autocomplete="current-password" required autofocus>
+    </div>
+    {% if user.totp_enabled %}
+    <div class="field">
+      <label for="f-code">{{ _("Verification code") }}</label>
+      <input class="code-input" type="text" id="f-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="32" required>
+    </div>
+    {% endif %}
+    <div class="actions">
+      <button class="btn" type="submit">{{ _("Confirm") }}</button>
+      <a class="btn btn-secondary" href="{{ next }}">{{ _("Cancel") }}</a>
+    </div>
+  </form>
+</div></div>
+{% endblock %}

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block body %}
+<a class="skip-link" href="#main">{{ _("Skip to content") }}</a>
+<div class="shell">
+  <header class="sidebar">
+    <a class="brand" href="/">
+      <span class="t-brand">paperwoob</span>
+      <span class="brand-host">{{ layout.host }}</span>
+    </a>
+    <nav aria-label="{{ _('Main menu') }}">
+      <ul class="nav">
+        {% for item in layout.nav %}
+        <li>
+          <a class="nav-item" href="{{ item.href }}"{% if item.active %} aria-current="page"{% endif %}>
+            <span class="nav-label">{{ item.label }}</span>
+            {% if item.alert %}<span class="dot dot-alert" role="img" aria-label="{{ _('Needs attention') }}"></span>{% endif %}
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </nav>
+    <div class="sidebar-foot">
+      <p class="status-line status-{{ layout.paperless_state }}"><span class="dot" aria-hidden="true"></span>{{ layout.paperless_label }}</p>
+      <p class="t-small t-muted versions">{{ layout.versions }}</p>
+      <form method="post" action="/logout">
+        <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
+        <button class="link-button" type="submit">{{ _("Log out of {user}", user=user.username) }}</button>
+      </form>
+    </div>
+  </header>
+  <main class="content" id="main">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% endblock %}

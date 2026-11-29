@@ -18,6 +18,7 @@ from paperwoob.accounts import AccountService
 from paperwoob.classification import (
     CUSTOM_FIELD_SOURCES,
     TITLE_VARIABLES,
+    WOOB_DOCUMENT_TYPES,
     Mapping,
     TemplateError,
     validate_template,
@@ -36,19 +37,6 @@ from paperwoob.paperless.target import env_locked, resolve_target
 from paperwoob.sync.engine import PAPERLESS_ALERT
 
 #: woob DocumentTypes values (verified in woob 3.7, capabilities/bill.py).
-WOOB_DOCUMENT_TYPES = (
-    "bill",
-    "payslip",
-    "statement",
-    "contract",
-    "certificate",
-    "notice",
-    "report",
-    "RIB",
-    "kiid",
-    "identity",
-    "other",
-)
 _KINDS: dict[str, ObjectKind] = {
     "correspondents": "correspondents",
     "tags": "tags",

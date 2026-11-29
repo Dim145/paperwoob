@@ -1,0 +1,150 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Dashboard") }}{% endblock %}
+{% block content %}
+<div class="title-row">
+  <h1 class="t-title">{{ _("Dashboard") }}</h1>
+  <span class="spacer"></span>
+  {% if accounts %}
+  <form class="inline-form" method="post" action="/accounts/sync-all">{{ m.csrf() }}<button class="btn btn-secondary" type="submit">{{ _("Synchronise all") }}</button></form>
+  {% endif %}
+  <a class="btn" href="/accounts/new">{{ _("Add an account") }}</a>
+</div>
+<p class="t-summary">{{ summary }}</p>
+{{ m.flash(message, messages) }}
+
+{% if setup_unfinished %}
+<div class="alert alert-info" role="status"><p>{{ _("The setup is not finished.") }} <a href="/setup/totp">{{ _("Resume it") }}</a></p></div>
+{% endif %}
+
+{% if notice %}
+<section class="notice" aria-labelledby="notice-title">
+  <div class="notice-stub">
+    <span class="t-small-strong">{{ _("Delivery notice") }}</span>
+    {% if notice.when %}
+    <strong>{{ t.long_date(notice.when, weekday=True, year=False) }}</strong>
+    <span class="t-small">{{ _("{time}, last collection", time=t.time_of(notice.when)) }}</span>
+    {% else %}
+    <strong>{{ _("Now") }}</strong>
+    {% endif %}
+  </div>
+  <div class="notice-body">
+    <h2 class="t-section" id="notice-title">{{ notice.title }}</h2>
+    <p>{{ notice.text }}</p>
+  </div>
+  <div class="notice-action"><a class="btn" href="{{ notice.href }}">{{ notice.action }}</a></div>
+</section>
+{% endif %}
+
+<section class="section" aria-labelledby="accounts-title">
+  <div class="section-head">
+    <h2 class="t-section" id="accounts-title">{{ _("Accounts") }}</h2>
+    <a class="btn btn-quiet" href="/accounts">{{ _("Manage the accounts") }}</a>
+  </div>
+  {% if accounts %}
+  <div class="table-wrap" tabindex="0" role="region" aria-labelledby="accounts-title">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">{{ _("Account") }}</th>
+          <th scope="col">{{ _("Module") }}</th>
+          <th scope="col">{{ _("Last collection") }}</th>
+          <th scope="col">{{ _("Next collection") }}</th>
+          <th scope="col">{{ _("New") }}</th>
+          <th scope="col">{{ _("Status") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for account in accounts %}
+        {% set info = summaries[account.id] %}
+        <tr>
+          <th scope="row" class="t-strong">
+            <span class="cell-title">
+              <a href="/accounts/{{ account.id }}">{{ account.name }}</a>
+              <span class="t-small t-muted">
+                {% if info.subs|length == 1 %}{{ info.subs[0].label }}{% else %}{{ ngettext("{count} subscription", "{count} subscriptions", info.subs|length) }}{% endif %}
+              </span>
+            </span>
+          </th>
+          <td data-label="{{ _('Module') }}"><code>{{ account.module }}</code></td>
+          <td data-label="{{ _('Last collection') }}" class="nowrap">{{ t.moment(account.last_run_at) }}</td>
+          <td data-label="{{ _('Next collection') }}" class="t-muted">{{ t.moment(account.next_run_at) if account.next_run_at else _("Not scheduled yet") }}</td>
+          <td data-label="{{ _('New') }}" class="num">{{ info.new }}</td>
+          <td data-label="{{ _('Status') }}">{{ m.account_badge(account.status) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card card-empty"><p>{{ _("No account yet.") }} <a href="/accounts/new">{{ _("Add your first account") }}</a></p></div>
+  {% endif %}
+</section>
+
+<div class="columns columns-narrow">
+  <section class="section" aria-labelledby="latest-title">
+    <h2 class="t-section" id="latest-title">{{ _("Latest documents filed") }}</h2>
+    {% if latest %}
+    <div class="table-wrap">
+      <table class="table">
+        <caption class="visually-hidden">{{ _("Latest documents filed") }}</caption>
+        <tbody>
+          {% for doc in latest %}
+          <tr>
+            <td class="t-small t-muted nowrap">{{ t.day(doc.imported_at) }}</td>
+            <td>
+              <span class="cell-title">
+                <span class="t-strong">{{ doc.label }}</span>
+                <span class="t-small t-muted">{{ names.get(doc.account_id, "—") }}</span>
+              </span>
+            </td>
+            <td class="col-actions t-small">
+              {% set link = doc_link(paperless_base, doc.paperless_document_id) %}
+              {% if link %}<a href="{{ link }}" rel="noreferrer noopener" target="_blank">{{ _("Open") }}<span class="visually-hidden"> {{ doc.label }}</span></a>{% else %}—{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="card card-empty"><p>{{ _("Nothing filed yet.") }}</p></div>
+    {% endif %}
+  </section>
+
+  <section class="section" aria-labelledby="status-title">
+    <h2 class="t-section" id="status-title">{{ _("Service status") }}</h2>
+    <div class="card">
+      <dl class="facts">
+        <div class="fact">
+          <dt>{{ _("Paperless") }}</dt>
+          <dd>
+            {% if paperless == "ok" %}{{ _("Connected to {host}", host=paperless_base or "Paperless") }}
+            {% elif paperless == "error" %}{{ _("Unreachable or refusing the token") }} <a class="t-small" href="/settings#paperless">{{ _("Check") }}</a>
+            {% else %}{{ _("Not configured") }} <a class="t-small" href="/settings#paperless">{{ _("Configure") }}</a>{% endif %}
+          </dd>
+        </div>
+        <div class="fact">
+          <dt>{{ _("Documents imported") }}</dt>
+          <dd>{{ ngettext("{count} in total", "{count} in total", total_imported) }}, {{ ngettext("{count} in the last 30 days", "{count} in the last 30 days", recent_imported) }}</dd>
+        </div>
+        <div class="fact">
+          <dt>{{ _("woob modules") }}</dt>
+          <dd>{{ ngettext("{count} module installed", "{count} modules installed", modules|length) }}</dd>
+          <dd><a class="t-small" href="/modules">{{ _("See the modules") }}</a></dd>
+        </div>
+        <div class="fact">
+          <dt>{{ _("Schedule") }}</dt>
+          <dd><code>{{ schedule }}</code></dd>
+          <dd class="t-small t-muted">{{ _("Scheduled collections arrive in a later version; use “Synchronise now” meanwhile.") }}</dd>
+        </div>
+        <div class="fact">
+          <dt>{{ _("Module isolation") }}</dt>
+          <dd>{% if landlock_abi %}{{ _("Landlock active (ABI {abi}): each module is confined.", abi=landlock_abi) }}{% else %}{{ _("Per process only: Landlock is not available on this kernel.") }}{% endif %}</dd>
+          <dd><a class="t-small" href="/security">{{ _("Understand what this changes") }}</a></dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+</div>
+{% endblock %}

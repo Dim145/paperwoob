@@ -75,3 +75,34 @@ def fake_login() -> str:
     import secrets
 
     return "user" + secrets.token_hex(4)
+
+
+# --------------------------------------------------------------------------- J3: web interface
+
+
+class TotpClock:
+    """pyotp's clock, advanced by one 30-second step for every code generated:
+    tests can log in several times without waiting (codes are single-use)."""
+
+    def __init__(self) -> None:
+        import time
+
+        self.value = time.time()
+
+    def time(self) -> float:
+        return self.value
+
+    def code(self, secret: str) -> str:
+        import pyotp
+
+        self.value += 30
+        return str(pyotp.TOTP(secret).at(self.value))
+
+
+@pytest.fixture
+def totp_clock(monkeypatch: pytest.MonkeyPatch) -> TotpClock:
+    import pyotp.totp
+
+    clock = TotpClock()
+    monkeypatch.setattr(pyotp.totp, "time", clock)
+    return clock

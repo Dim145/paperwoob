@@ -2,9 +2,72 @@
 
 from __future__ import annotations
 
+import ipaddress
+from collections.abc import Sequence
 from typing import Final
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from paperwoob.config import IPNetwork
+
+#: Keys added to the ASGI scope by ForwardedMiddleware.
+PEER_KEY: Final = "paperwoob.peer"
+VIA_TRUSTED_PROXY_KEY: Final = "paperwoob.via_trusted_proxy"
+
+
+def _ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(value.strip().strip("[]"))
+    except ValueError:
+        return None
+
+
+class ForwardedMiddleware:
+    """Honours ``X-Forwarded-For`` / ``X-Forwarded-Proto`` from trusted proxies only (ES-27).
+
+    It replaces uvicorn's own proxy support so that the direct peer stays
+    known: proxy authentication (ES-21) must check that the identity header
+    comes from a trusted proxy, not merely that the client IP was rewritten.
+    """
+
+    def __init__(self, app: ASGIApp, trusted: Sequence[IPNetwork]) -> None:
+        self.app = app
+        self.trusted = tuple(trusted)
+
+    def is_trusted(self, address: str | None) -> bool:
+        ip = _ip(address) if address else None
+        return ip is not None and any(ip in network for network in self.trusted)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in {"http", "websocket"}:
+            await self.app(scope, receive, send)
+            return
+        client = scope.get("client")
+        peer = client[0] if client else None
+        trusted = self.is_trusted(peer)
+        scope = dict(scope)
+        scope[PEER_KEY] = peer
+        scope[VIA_TRUSTED_PROXY_KEY] = trusted
+        if trusted:
+            headers = {
+                k.decode("latin-1").lower(): v.decode("latin-1")
+                for k, v in scope.get("headers", [])
+            }
+            forwarded_for = headers.get("x-forwarded-for")
+            if forwarded_for:
+                # Right to left: the first address that is not a trusted proxy.
+                for hop in reversed(forwarded_for.split(",")[-20:]):
+                    ip = _ip(hop)
+                    if ip is None:
+                        break
+                    if not self.is_trusted(str(ip)):
+                        scope["client"] = (str(ip), 0)
+                        break
+            proto = headers.get("x-forwarded-proto", "").split(",")[-1].strip().lower()
+            if proto in {"http", "https"}:
+                scope["scheme"] = proto if scope["type"] == "http" else proto.replace("http", "ws")
+        await self.app(scope, receive, send)
+
 
 #: ES-26. No inline script or style is ever allowed.
 CONTENT_SECURITY_POLICY: Final = (

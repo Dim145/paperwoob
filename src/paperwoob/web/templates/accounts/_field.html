@@ -1,0 +1,51 @@
+{# One generated parameter (WM-30). Secrets are never sent back (EF-11). #}
+{% set spec = field.spec %}
+{% set fid = "f-" ~ loop_index %}
+{% if spec.kind.value == "bool" %}
+<label class="choice">
+  <input type="checkbox" name="{{ field.name }}" value="on"{% if field.value in ("true", "1", "yes", "on", "True") %} checked{% endif %}>
+  <span class="choice-text"><span>{{ spec.label or spec.key }}</span></span>
+</label>
+{% elif spec.masked %}
+<div class="field">
+  <label for="{{ fid }}">{{ spec.label or spec.key }}</label>
+  {% if field.is_set %}<p class="field-help" id="{{ fid }}-help">{{ _("Already set. Leave empty to keep it, or type a new value to replace it.") }}</p>{% endif %}
+  <input type="password" id="{{ fid }}" name="{{ field.name }}" autocomplete="new-password" spellcheck="false"
+    {%- if field.is_set %} placeholder="••••••••" aria-describedby="{{ fid }}-help"{% endif %}
+    {%- if field.error %} aria-invalid="true" aria-errormessage="{{ fid }}-error"{% endif %}>
+  {% if field.error %}<p class="field-error" id="{{ fid }}-error">{{ field.error }}</p>{% endif %}
+  <fieldset>
+    <legend class="visually-hidden">{{ _("Keeping of “{label}”", label=spec.label or spec.key) }}</legend>
+    <label class="choice">
+      <input type="radio" name="{{ field.mode_name }}" value="stored"{% if field.mode != "ask" %} checked{% endif %}>
+      <span class="choice-text"><span>{{ _("Stored encrypted in paperwoob") }}</span><span class="t-small t-muted">{{ _("Allows scheduled collections.") }}</span></span>
+    </label>
+    <label class="choice">
+      <input type="radio" name="{{ field.mode_name }}" value="ask"{% if field.mode == "ask" %} checked{% endif %}>
+      <span class="choice-text"><span>{{ _("Asked at each connection") }}</span><span class="t-small t-muted">{{ _("Never stored. This account can then only be synchronised by hand.") }}</span></span>
+    </label>
+  </fieldset>
+</div>
+{% elif spec.choices %}
+<div class="field">
+  <label for="{{ fid }}">{{ spec.label or spec.key }}</label>
+  <select id="{{ fid }}" name="{{ field.name }}"{% if field.error %} aria-invalid="true" aria-errormessage="{{ fid }}-error"{% endif %}>
+    {% if not spec.required %}<option value="">—</option>{% endif %}
+    {% for choice in spec.choices %}
+    <option value="{{ choice.value }}"{% if choice.value == field.value %} selected{% endif %}>{{ choice.label or choice.value }}</option>
+    {% endfor %}
+  </select>
+  {% if field.error %}<p class="field-error" id="{{ fid }}-error">{{ field.error }}</p>{% endif %}
+</div>
+{% else %}
+<div class="field">
+  <label for="{{ fid }}">{{ spec.label or spec.key }}</label>
+  {% if spec.kind.value == "unknown" %}<p class="field-help" id="{{ fid }}-help">{{ _("Unknown parameter type ({type}): entered as text.", type=spec.type_name) }}</p>{% endif %}
+  <input type="{{ 'number' if spec.kind.value == 'int' else 'date' if spec.kind.value == 'date' else 'text' }}" id="{{ fid }}" name="{{ field.name }}" value="{{ field.value }}"
+    {%- if spec.kind.value == "float" %} inputmode="decimal"{% endif %}
+    {%- if spec.required %} required{% endif %} spellcheck="false" autocapitalize="none"
+    {%- if spec.kind.value == "unknown" %} aria-describedby="{{ fid }}-help"{% endif %}
+    {%- if field.error %} aria-invalid="true" aria-errormessage="{{ fid }}-error"{% endif %}>
+  {% if field.error %}<p class="field-error" id="{{ fid }}-error">{{ field.error }}</p>{% endif %}
+</div>
+{% endif %}

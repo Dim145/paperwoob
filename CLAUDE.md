@@ -45,7 +45,7 @@ uv sync                                   # dev environment (.venv)
 uv run pytest                             # tests (local port binding needed for CLI tests)
 uv run ruff format . && uv run ruff check . && uv run mypy
 uv run bandit -c pyproject.toml -r src
-semgrep scan --config auto --error src tests scripts .github Dockerfile
+scripts/semgrep.sh                        # semgrep --config auto, with the 2 justified exclusions
 docker build -t paperwoob:dev .
 scripts/check-image.sh paperwoob:dev      # CT-01/02/04/06 static checks
 scripts/hardened-run.sh paperwoob:dev     # reference Compose file + CLI sync (J0/J1 deliverables)
@@ -82,7 +82,7 @@ design tokens).
 | J0 | Skeleton, base image ADR, hardened image, config, master key + `generate-key`, DB + migrations, `/healthz`, base CI | **done** (2026-11-29) |
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
-| J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | next |
+| J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29), review pending |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
@@ -125,6 +125,17 @@ design tokens).
   workflow gives them to humans (documented, not automated).
 - Consumption tasks are followed after the website session is closed (default
   5 minutes in the CLI); unfinished ones are checked at the next run.
+
+## Decisions taken during J3 (to confirm with the maintainer)
+
+- CSRF origin check: pages send `Referrer-Policy: no-referrer` (ES-26), so
+  browsers post with `Origin: null`; `Sec-Fetch-Site: same-origin` is then
+  required instead (a real `Origin`/`Referer` must still match).
+- Proxy mode: re-authentication (ES-24) is delegated to the proxy; any
+  identity presented by a trusted proxy is accepted once setup is done.
+- An expired installation token is replaced and logged again on demand.
+- Interface language is a global setting (single administrator).
+- Semgrep: two non-applicable registry rules excluded in `scripts/semgrep.sh`.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

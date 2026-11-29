@@ -1,0 +1,110 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Settings") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1 class="t-title">{{ _("Settings") }}</h1>
+</div>
+{{ m.flash(message, messages) }}
+
+<div class="columns columns-wide-side">
+  <div class="stack">
+    <section class="section" id="paperless" aria-labelledby="paperless-title">
+      <div class="section-intro">
+        <h2 class="t-section" id="paperless-title">{{ _("Paperless") }}</h2>
+        <p class="t-small t-muted">{{ _("Values set by environment variables take precedence and are shown locked. Saving asks for your password again.") }}</p>
+      </div>
+      <div class="card"><div class="card-body">
+        {% set action = "/settings/paperless/check" if (locked.url and locked.token) else "/settings/paperless" %}
+        {% set values = {"url": paperless_url, "public_url": public_url} %}
+        {% include "_paperless_form.html" %}
+      </div></div>
+    </section>
+
+    <section class="section" id="classification" aria-labelledby="classification-title">
+      <div class="section-intro">
+        <h2 class="t-section" id="classification-title">{{ _("Filing") }}</h2>
+        <p class="t-small t-muted">{{ _("Applied to every account; each account can replace the document type, the tags and the rest.") }}</p>
+      </div>
+      <div class="card"><div class="card-body">
+        {% if not lists.configured %}<p>{{ _("Configure Paperless above to choose its document types and fields.") }}</p>{% endif %}
+        {% if lists.error %}<div class="alert alert-error" role="alert"><p>{{ _("The Paperless lists could not be loaded: {reason}", reason=lists.error) }}</p></div>{% endif %}
+        <form class="form" method="post" action="/settings/classification">
+          {{ m.csrf() }}
+          {{ m.field_text("system_tag", _("System tag"), value=system_tag, help=_("Added to every imported document. Leave empty to add none."), attrs={"maxlength": "128"}) }}
+          <label class="choice">
+            <input type="checkbox" name="year_tag" value="on"{% if year_tag %} checked{% endif %}>
+            <span class="choice-text"><span>{{ _("Also add a tag with the year of the document") }}</span></span>
+          </label>
+          <fieldset>
+            <legend>{{ _("Type table") }}</legend>
+            <p class="field-help">{{ _("The Paperless document type given to each kind of woob document.") }}</p>
+            <div class="form-grid">
+              {% for woob_type in woob_types %}
+              <div class="field">
+                <label for="t-{{ woob_type }}">{{ _(document_type(woob_type)) }}</label>
+                <select id="t-{{ woob_type }}" name="type-{{ woob_type }}"{% if not lists.document_types %} disabled{% endif %}>
+                  <option value="">—</option>
+                  {% for obj in lists.document_types %}<option value="{{ obj.id }}"{% if type_table.get(woob_type) == obj.id %} selected{% endif %}>{{ obj.name }}</option>{% endfor %}
+                  {% if woob_type in type_table and not lists.document_types %}<option value="{{ type_table[woob_type] }}" selected>#{{ type_table[woob_type] }}</option>{% endif %}
+                </select>
+              </div>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>{{ _("Custom fields") }}</legend>
+            <p class="field-help">{{ _("Invoice information sent to Paperless custom fields.") }}</p>
+            <div class="form-grid">
+              {% for source in field_sources %}
+              <div class="field">
+                <label for="cf-{{ source }}">{{ _(custom_field_sources[source]) }}</label>
+                <select id="cf-{{ source }}" name="field-{{ source }}"{% if not lists.custom_fields %} disabled{% endif %}>
+                  <option value="">—</option>
+                  {% for obj in lists.custom_fields %}<option value="{{ obj.id }}"{% if field_table.get(source) == obj.id %} selected{% endif %}>{{ obj.name }}</option>{% endfor %}
+                </select>
+              </div>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <div class="actions"><button class="btn" type="submit">{{ _("Save the filing") }}</button></div>
+        </form>
+      </div></div>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="section" id="language" aria-labelledby="language-title">
+      <h2 class="t-section" id="language-title">{{ _("Language") }}</h2>
+      <div class="card"><div class="card-body">
+        <form class="form" method="post" action="/settings/language">
+          {{ m.csrf() }}
+          <div class="field">
+            <label for="l-language">{{ _("Language of the interface") }}</label>
+            <select id="l-language" name="language">
+              {% for code, label in languages.items() %}<option value="{{ code }}" lang="{{ code }}"{% if code == lang %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="actions"><button class="btn btn-secondary" type="submit">{{ _("Apply") }}</button></div>
+        </form>
+      </div></div>
+    </section>
+
+    <section class="section" aria-labelledby="schedule-title">
+      <h2 class="t-section" id="schedule-title">{{ _("Schedule") }}</h2>
+      <div class="card">
+        <dl class="facts">
+          <div class="fact"><dt>{{ _("Global schedule (cron)") }}</dt><dd><code>{{ schedule }}</code></dd></div>
+          <div class="fact"><dt>{{ _("Random delay") }}</dt><dd>{{ _("up to {minutes} min", minutes=(jitter.total_seconds() // 60)|int) }}</dd></div>
+        </dl>
+        <div class="card-body"><p class="t-small t-muted">{{ _("Set by PAPERWOOB_SCHEDULE and PAPERWOOB_SCHEDULE_JITTER. Scheduled collections and their settings here arrive in a later version.") }}</p></div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="notifications-title">
+      <h2 class="t-section" id="notifications-title">{{ _("Notifications") }}</h2>
+      <div class="card card-empty"><p>{{ _("Notifications (ntfy, Gotify, e-mail...) arrive in a later version.") }}</p></div>
+    </section>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "app.html" %}
+{% block title %}{{ _("woob modules") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1 class="t-title">{{ _("woob modules") }}</h1>
+  <p class="t-summary">{{ _("Each module knows how to log in to one website. Installing, updating and verifying modules from this page arrives in a later version.") }}</p>
+</div>
+<section class="section" aria-labelledby="installed-title">
+  <h2 class="t-section" id="installed-title">{{ _("Installed modules") }}</h2>
+  {% if modules %}
+  <div class="card"><div class="rows">
+    {% for name in modules %}<div class="row row-center"><code>{{ name }}</code></div>{% endfor %}
+  </div></div>
+  {% else %}
+  <div class="card card-empty"><p>{{ _("No module installed yet.") }}</p></div>
+  {% endif %}
+</section>
+{% endblock %}

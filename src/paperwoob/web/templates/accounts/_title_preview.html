@@ -1,0 +1,4 @@
+<div class="preview" id="title-preview" aria-live="polite">
+  <span class="t-small t-muted">{{ _("Title preview") }}</span>
+  {% if title_error %}<span class="field-error">{{ _(title_error) }}</span>{% else %}<span class="t-strong">{{ title_preview }}</span>{% endif %}
+</div>

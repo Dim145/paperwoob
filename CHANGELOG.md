@@ -6,6 +6,29 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — J3 (web interface and its security base)
+
+- Setup wizard behind a one-time installation token printed in the logs
+  (EF-01, EF-02): administrator, optional or mandatory TOTP with recovery
+  codes, Paperless connection with the token's rights checked.
+- Authentication: argon2id passwords checked against an embedded list of
+  common passwords, TOTP with replay protection, server-side sessions,
+  progressive rate limiting, re-authentication for sensitive actions, CSRF
+  protection on every state-changing request, proxy mode limited to trusted
+  proxies, audit events (ES-20..30).
+- Interface following the Figma design: dashboard, accounts (form generated
+  from the module's parameters with a connection test, subscriptions,
+  Paperless classification with live title preview), history with retry and
+  ignore, run logs, settings (Paperless, type table, custom fields, tags,
+  language) and security page. Light and dark themes, mobile layout, English
+  and French.
+- Background synchronisation and simulation started from the interface,
+  including “Synchronise all” and secrets asked at each connection.
+- New runtime dependencies (spec 3.2): Jinja2, argon2-cffi, pyotp, and segno
+  for the TOTP QR code. HTMX 2.0.11 and the Atkinson Hyperlegible fonts (OFL)
+  are vendored, checked against their npm integrity hashes. Forms are parsed
+  without python-multipart.
+
 ### Added — after J2
 
 - Support for the official `bouygues` woob module through a minimal,

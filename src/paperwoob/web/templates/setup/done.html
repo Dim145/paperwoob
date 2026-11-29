@@ -1,0 +1,13 @@
+{% extends "standalone.html" %}
+{% import "macros.html" as m with context %}
+{% block card_class %} wide{% endblock %}
+{% block title %}{{ _("Ready") }}{% endblock %}
+{% block content %}
+{% include "setup/_steps.html" %}
+<h1 class="t-title">{{ _("paperwoob is ready") }}</h1>
+<p class="t-summary">{{ _("Add the account of a first website: paperwoob will log in to it and send the new documents to Paperless.") }}</p>
+<div class="actions">
+  <a class="btn" href="/accounts/new">{{ _("Add an account") }}</a>
+  <a class="btn btn-secondary" href="/">{{ _("Go to the dashboard") }}</a>
+</div>
+{% endblock %}

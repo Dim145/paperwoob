@@ -35,6 +35,21 @@ MAX_TITLE: Final = 128
 MAX_TEMPLATE: Final = 200
 _DATE_SPEC_RE: Final = re.compile(r"^(?:%[aAbBdHjmMpSyYuVGeIUWz%]|[ ._/,:\-'A-Za-z0-9])*$")
 
+#: woob ``DocumentTypes`` values (EF-20), as found in woob 3.7.
+WOOB_DOCUMENT_TYPES: Final = (
+    "bill",
+    "payslip",
+    "statement",
+    "contract",
+    "certificate",
+    "notice",
+    "report",
+    "RIB",
+    "kiid",
+    "identity",
+    "other",
+)
+
 #: woob document attributes that may feed Paperless custom fields (WM-44, EF-27).
 CUSTOM_FIELD_SOURCES: Final = (
     "total_price",

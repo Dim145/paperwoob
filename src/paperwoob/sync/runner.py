@@ -1,0 +1,126 @@
+"""Background execution of synchronisations started from the interface (EF-31).
+
+Synchronisations run in a small thread pool, at most
+``PAPERWOOB_MAX_CONCURRENT_SYNCS`` at a time (EF-35); the per-account lock of
+the engine still guarantees that an account never runs twice. Runs started
+here are non-interactive: a site asking for a code moves the account to
+"login required" (the interactive flow arrives with EF-51).
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
+
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from paperwoob.config import Settings
+from paperwoob.enums import RunTrigger
+from paperwoob.paperless.client import PaperlessClient
+from paperwoob.paperless.target import resolve_target
+from paperwoob.sync.engine import SyncBusy, SyncEngine, SyncRefused
+from paperwoob.sync.paperless_sink import PaperlessSink
+from paperwoob.sync.sinks import Sink
+from paperwoob.vault import Vault
+
+logger = logging.getLogger(__name__)
+
+#: Builds the sink of one run; registers what must be closed afterwards.
+SinkFactory = Callable[[ExitStack], Sink]
+
+
+class NotConfigured(RuntimeError):  # noqa: N818
+    """Paperless is not configured yet."""
+
+
+class SyncRunner:
+    def __init__(
+        self,
+        settings: Settings,
+        engine: Engine,
+        vault: Vault,
+        *,
+        sink_factory: SinkFactory | None = None,
+    ) -> None:
+        self.settings = settings
+        self.engine = engine
+        self.vault = vault
+        self.sink_factory = sink_factory or self._paperless_sink
+        self._pool = ThreadPoolExecutor(
+            max_workers=settings.max_concurrent_syncs, thread_name_prefix="sync"
+        )
+        self._lock = threading.Lock()
+        self._queued: set[str] = set()
+
+    def _paperless_sink(self, stack: ExitStack) -> Sink:
+        with Session(self.engine) as session:
+            target = resolve_target(self.settings, session, self.vault)
+        if target is None:
+            raise NotConfigured("Paperless is not configured")
+        client = stack.enter_context(PaperlessClient(target))
+        return PaperlessSink(client)
+
+    def is_queued(self, account_name: str) -> bool:
+        with self._lock:
+            return account_name in self._queued
+
+    def submit(
+        self,
+        account_name: str,
+        *,
+        dry_run: bool = False,
+        trigger: RunTrigger = RunTrigger.MANUAL,
+        asked_secrets: dict[str, str] | None = None,
+    ) -> Future[None] | None:
+        """Queue a run; returns None when this account is already queued."""
+        with self._lock:
+            if account_name in self._queued:
+                return None
+            self._queued.add(account_name)
+        try:
+            return self._pool.submit(
+                self._run, account_name, dry_run, trigger, dict(asked_secrets or {})
+            )
+        except RuntimeError:  # pool shut down
+            with self._lock:
+                self._queued.discard(account_name)
+            return None
+
+    def _run(
+        self, account_name: str, dry_run: bool, trigger: RunTrigger, asked: dict[str, str]
+    ) -> None:
+        try:
+            with ExitStack() as stack:
+                engine = SyncEngine(
+                    self.settings, self.engine, self.vault, self.sink_factory(stack)
+                )
+                report = engine.sync(
+                    account_name, trigger=trigger, dry_run=dry_run, asked_secrets=asked
+                )
+                logger.info("run #%d finished: %s", report.run_id, report.status.value)
+        except (SyncBusy, SyncRefused, NotConfigured) as exc:
+            logger.warning("synchronisation not started: %s", exc)
+        except Exception:
+            logger.exception("synchronisation failed unexpectedly")
+        finally:
+            asked.clear()
+            with self._lock:
+                self._queued.discard(account_name)
+
+    def wait_idle(self, timeout: float) -> bool:
+        """Wait until no run is queued or running (tests, graceful shutdown)."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self._lock:
+                if not self._queued:
+                    return True
+            time.sleep(0.05)
+        return False
+
+    def shutdown(self) -> None:
+        self._pool.shutdown(wait=False, cancel_futures=True)

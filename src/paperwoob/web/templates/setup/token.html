@@ -1,0 +1,20 @@
+{% extends "standalone.html" %}
+{% import "macros.html" as m with context %}
+{% block card_class %} wide{% endblock %}
+{% block title %}{{ _("Welcome") }}{% endblock %}
+{% block content %}
+{% include "setup/_steps.html" %}
+<h1 class="t-title">{{ _("Welcome to paperwoob") }}</h1>
+<p class="t-summary">{{ _("To prove that this instance is yours, enter the installation token printed in the container logs.") }}</p>
+<pre class="log card">docker compose logs paperwoob | grep "installation token"</pre>
+{% if error %}<div class="alert alert-error" role="alert"><p>{{ error }}</p></div>{% endif %}
+<form class="form" method="post" action="/setup">
+  {{ m.csrf() }}
+  <div class="field">
+    <label for="f-token">{{ _("Installation token") }}</label>
+    <p class="field-help" id="f-token-help">{{ _("Valid for one hour and for one use. Restarting the container is not needed: a new one is printed when it expires.") }}</p>
+    <input class="mono-input" type="text" id="f-token" name="token" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" aria-describedby="f-token-help" required autofocus>
+  </div>
+  <div class="actions"><button class="btn" type="submit">{{ _("Continue") }}</button></div>
+</form>
+{% endblock %}

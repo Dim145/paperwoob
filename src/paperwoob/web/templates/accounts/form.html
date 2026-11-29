@@ -1,0 +1,103 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Add an account") if mode == "new" else _("Edit {name}", name=account.name) }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  {% if mode == "new" %}
+  {{ m.back("/accounts/new", "Another module") }}
+  <h1 class="t-title">{{ _("Add an account") }}</h1>
+  {% else %}
+  <a class="back-link" href="/accounts/{{ account.id }}">{{ m.icon_back() }}{{ account.name }}</a>
+  <h1 class="t-title">{{ _("Edit the account") }}</h1>
+  {% endif %}
+</div>
+{% if mode == "new" %}
+<ol class="steps" aria-label="{{ _('Steps') }}">
+  <li class="step step-done"><span class="step-mark" aria-hidden="true">{{ m.icon_check() }}</span><span>{{ _("Module {name}", name=info.name) }}</span></li>
+  <li class="step" aria-current="step"><span class="step-mark" aria-hidden="true">2</span><span>{{ _("Parameters") }}</span></li>
+  <li class="step"><span class="step-mark" aria-hidden="true">3</span><span>{{ _("Test and first import") }}</span></li>
+</ol>
+{% endif %}
+
+<div class="columns columns-form">
+  <form class="form" method="post" action="{{ '/accounts/new' if mode == 'new' else '/accounts/' ~ account.id ~ '/edit' }}">
+    {{ m.csrf() }}
+    <input type="hidden" name="module" value="{{ info.name }}">
+    <input type="hidden" name="draft" value="{{ draft_key }}">
+    <div class="section-intro">
+      <h2 class="t-section">{{ _("Parameters of the module {name}", name=info.name) }}</h2>
+      <p class="t-small t-muted">{{ _("This form is generated from the parameters the module declares. Secret fields are encrypted and never shown again.") }}</p>
+    </div>
+    {{ m.errors_box(general_errors) }}
+
+    {{ m.field_text("name", _("Account name"), value=name, help=_("Shown in paperwoob and usable in document titles."), required=true, attrs={"maxlength": "100"}) }}
+
+    {% for field in essential %}{% set loop_index = "e" ~ loop.index %}{% include "accounts/_field.html" %}{% endfor %}
+
+    <fieldset>
+      <legend>{{ _("Documents to import") }}</legend>
+      {{ m.doc_type_chips("doc_types", selected_types, offered_types) }}
+    </fieldset>
+
+    {% if mode == "new" %}
+    <fieldset>
+      <legend>{{ _("First import") }}</legend>
+      <label class="choice"><input type="radio" name="initial_import" value="all"{% if initial.mode.value == "all" %} checked{% endif %}><span class="choice-text"><span>{{ _("All the available history") }}</span></span></label>
+      <label class="choice"><input type="radio" name="initial_import" value="since"{% if initial.mode.value == "since" %} checked{% endif %}><span class="choice-text"><span>{{ _("Only the documents after a date") }}</span></span></label>
+      <div class="field">
+        <label for="f-since" class="visually-hidden">{{ _("Date") }}</label>
+        <input type="date" id="f-since" name="since" value="{{ initial.since.isoformat() if initial.since else '' }}">
+      </div>
+      <label class="choice"><input type="radio" name="initial_import" value="new_only"{% if initial.mode.value == "new_only" %} checked{% endif %}><span class="choice-text"><span>{{ _("Only new documents from now on") }}</span><span class="t-small t-muted">{{ _("The existing ones are marked as ignored, without being imported.") }}</span></span></label>
+    </fieldset>
+    {% endif %}
+
+    {% if advanced %}
+    <details class="disclosure">
+      <summary>
+        <span class="choice-text">
+          <span class="t-strong">{{ _("Advanced parameters") }}</span>
+          <span class="t-small t-muted">{{ ngettext("{count} optional parameter, left to its default value.", "{count} optional parameters, left to their default value.", advanced|length) }}</span>
+        </span>
+      </summary>
+      <div class="disclosure-body">
+        {% for field in advanced %}{% set loop_index = "a" ~ loop.index %}{% include "accounts/_field.html" %}{% endfor %}
+      </div>
+    </details>
+    {% endif %}
+
+    <div class="actions">
+      <a class="btn btn-quiet" href="{{ '/accounts' if mode == 'new' else '/accounts/' ~ account.id }}">{{ _("Cancel") }}</a>
+      <span class="spacer"></span>
+      {% if mode == "new" %}
+      <button class="btn btn-secondary" type="submit" name="action" value="test">{{ _("Test the connection") }}</button>
+      {% endif %}
+      <button class="btn" type="submit" name="action" value="save">{{ _("Save") }}</button>
+    </div>
+  </form>
+
+  <aside class="stack">
+    {% if test %}
+    <div class="alert {{ 'alert-success' if test.valid else 'alert-error' }}" role="status">
+      <p class="t-strong">{{ _("Login succeeded") if test.valid else _("Login failed") }}</p>
+      {% if test.valid %}
+      <p>{{ ngettext("{count} subscription found:", "{count} subscriptions found:", test.subscriptions|length) }} {% for sub in test.subscriptions %}{{ sub.label or sub.id }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+      {% elif test.kind == "interaction_required" %}
+      <p>{{ _("The website asks for a verification code. Save the account: the interactive login arrives in a later version.") }}</p>
+      {% elif test.kind == "invalid_credentials" %}
+      <p>{{ _("The website refuses these credentials.") }}</p>
+      {% endif %}
+      {% if test.message %}<p class="t-small">{{ _("Message from the website:") }} {{ test.message }}</p>{% endif %}
+    </div>
+    {% endif %}
+    <div class="card">
+      <dl class="facts">
+        <div class="fact"><dt>{{ _("Module") }}</dt><dd><code>{{ info.name }}</code></dd>{% if info.description %}<dd class="t-small t-muted">{{ info.description }}</dd>{% endif %}</div>
+        {% if info.maintainer %}<div class="fact"><dt>{{ _("Maintainer") }}</dt><dd>{{ info.maintainer }}</dd></div>{% endif %}
+        {% if info.license %}<div class="fact"><dt>{{ _("Licence") }}</dt><dd>{{ info.license }}</dd></div>{% endif %}
+        <div class="fact"><dt>{{ _("Documents offered") }}</dt><dd>{% for t_ in offered_types %}{{ _(document_type(t_)) }}{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>
+      </dl>
+    </div>
+  </aside>
+</div>
+{% endblock %}

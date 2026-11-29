@@ -1,0 +1,55 @@
+{# Paperless connection form (setup step 4 and settings), with the check result. #}
+{% import "macros.html" as m with context %}
+{% if error %}<div class="alert alert-error" role="alert"><p>{{ error }}</p></div>{% endif %}
+{% if outcome %}
+  {% if outcome.error %}
+  <div class="alert alert-error" role="alert">
+    <p class="t-strong">{{ _("The connection failed") }}</p>
+    <p>{{ _(outcome.error) }}</p>
+  </div>
+  {% else %}
+  {% set report = outcome.report %}
+  <div class="alert {{ 'alert-success' if report.usable else 'alert-error' }}" role="status">
+    <p class="t-strong">{% if report.usable %}{{ _("Connected to Paperless-ngx {version}", version=report.paperless_version) }}{% else %}{{ _("The token lacks required permissions") }}{% endif %}</p>
+    {% if report.missing %}<p>{{ _("Missing permissions:") }} <code>{{ report.missing|join(", ") }}</code></p>{% endif %}
+    {% if report.optional_missing %}<p>{{ _("Optional permissions not granted:") }} <code>{{ report.optional_missing.keys()|join(", ") }}</code></p>{% endif %}
+  </div>
+  {% for warning in report.warnings %}
+  <div class="alert alert-attention" role="status"><p>{{ _(warning) }}</p></div>
+  {% endfor %}
+  {% endif %}
+{% endif %}
+<form class="form" method="post" action="{{ action }}">
+  {{ m.csrf() }}
+  {% if locked.url %}
+  <div class="field">
+    <label for="f-url">{{ _("Paperless address") }}</label>
+    <input type="url" id="f-url" value="{{ values.url }}" readonly aria-describedby="f-url-help">
+    <p class="field-help" id="f-url-help">{{ _("Set by PAPERWOOB_PAPERLESS_URL.") }}</p>
+  </div>
+  {% else %}
+  <div class="field">
+    <label for="f-url">{{ _("Paperless address") }}</label>
+    <p class="field-help" id="f-url-help">{{ _("The address paperwoob uses to reach the API, for example http://webserver:8000.") }}</p>
+    <input type="url" id="f-url" name="url" value="{{ values.url }}" placeholder="http://webserver:8000" aria-describedby="f-url-help" required>
+  </div>
+  <div class="field">
+    <label for="f-public">{{ _("Public address (optional)") }}</label>
+    <p class="field-help" id="f-public-help">{{ _("Used for the links to your documents, if it differs from the address above.") }}</p>
+    <input type="url" id="f-public" name="public_url" value="{{ values.public_url }}" placeholder="https://paperless.example.org" aria-describedby="f-public-help">
+  </div>
+  {% endif %}
+  {% if locked.token %}
+  <p class="field-help">{{ _("The API token is set by PAPERWOOB_PAPERLESS_TOKEN.") }}</p>
+  {% else %}
+  <div class="field">
+    <label for="f-token">{{ _("API token") }}</label>
+    <p class="field-help" id="f-token-help">{{ _("Create a dedicated Paperless user with minimal permissions (see the hardening guide), then copy its token. Leave empty to keep the current one.") }}</p>
+    <input type="password" id="f-token" name="token" autocomplete="off" spellcheck="false" aria-describedby="f-token-help">
+  </div>
+  {% endif %}
+  <div class="actions">
+    <button class="btn" type="submit">{{ _("Save and test") if not (locked.url and locked.token) else _("Test the connection") }}</button>
+    {% if skip_href is defined and skip_href %}<a class="btn btn-quiet" href="{{ skip_href }}">{{ skip_label }}</a>{% endif %}
+  </div>
+</form>

@@ -1,0 +1,15 @@
+{% extends "standalone.html" %}
+{% block card_class %} wide{% endblock %}
+{% block title %}{{ _("Paperless") }}{% endblock %}
+{% block content %}
+{% include "setup/_steps.html" %}
+<h1 class="t-title">{{ _("Connect Paperless-ngx") }}</h1>
+<p class="t-summary">{{ _("paperwoob sends the documents it collects to Paperless through its API.") }}</p>
+{% set action = "/setup/paperless" %}
+{% set skip_href = "/setup/done" %}
+{% set skip_label = _("Continue") if outcome and outcome.ok else _("Configure later") %}
+{% include "_paperless_form.html" %}
+{% if outcome and outcome.ok %}
+<div class="actions"><a class="btn" href="/setup/done">{{ _("Continue") }}</a></div>
+{% endif %}
+{% endblock %}

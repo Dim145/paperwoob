@@ -1,0 +1,10 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Recovery codes") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1 class="t-title">{{ _("Recovery codes") }}</h1>
+</div>
+{% include "_recovery_codes.html" %}
+<div class="actions"><a class="btn" href="/security">{{ _("I saved them") }}</a></div>
+{% endblock %}

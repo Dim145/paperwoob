@@ -1,0 +1,40 @@
+{% extends "standalone.html" %}
+{% import "macros.html" as m with context %}
+{% block card_class %} wide{% endblock %}
+{% block title %}{{ _("Administrator") }}{% endblock %}
+{% block content %}
+{% include "setup/_steps.html" %}
+<h1 class="t-title">{{ _("Create the administrator") }}</h1>
+{% if proxy %}
+<p class="t-summary">{{ _("Your reverse proxy authenticates users. The identity it presents becomes the administrator.") }}</p>
+{% if proxy_name %}
+<form class="form" method="post" action="/setup/admin">
+  {{ m.csrf() }}
+  <p>{{ _("Identity received from the proxy:") }} <strong>{{ proxy_name }}</strong></p>
+  <div class="actions"><button class="btn" type="submit">{{ _("Continue as {user}", user=proxy_name) }}</button></div>
+</form>
+{% else %}
+<div class="alert alert-error" role="alert"><p>{{ _("No identity was received from a trusted proxy. Check PAPERWOOB_TRUSTED_PROXIES and PAPERWOOB_PROXY_USER_HEADER.") }}</p></div>
+{% endif %}
+{% else %}
+<p class="t-summary">{{ _("This account protects the interface and the credentials of your customer accounts.") }}</p>
+{{ m.errors_box(errors) }}
+<form class="form" method="post" action="/setup/admin">
+  {{ m.csrf() }}
+  <div class="field">
+    <label for="f-username">{{ _("User name") }}</label>
+    <input type="text" id="f-username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="150" required>
+  </div>
+  <div class="field">
+    <label for="f-password">{{ _("Password") }}</label>
+    <p class="field-help" id="f-password-help">{{ _("At least {count} characters. A sentence of several words is easy to remember and hard to guess.", count=min_length) }}</p>
+    <input type="password" id="f-password" name="password" autocomplete="new-password" minlength="{{ min_length }}" aria-describedby="f-password-help" required>
+  </div>
+  <div class="field">
+    <label for="f-confirm">{{ _("Password again") }}</label>
+    <input type="password" id="f-confirm" name="confirm" autocomplete="new-password" minlength="{{ min_length }}" required>
+  </div>
+  <div class="actions"><button class="btn" type="submit">{{ _("Create the administrator") }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

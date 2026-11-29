@@ -1,0 +1,33 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Audit log") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  {{ m.back("/security", "Security") }}
+  <h1 class="t-title">{{ _("Audit log") }}</h1>
+  <p class="t-summary">{{ _("Append-only: nobody can change or empty it from the interface. Old events are removed after the retention period.") }}</p>
+</div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="{{ _('Audit log') }}">
+  <table class="table">
+    <thead><tr><th scope="col">{{ _("Date") }}</th><th scope="col">{{ _("Event") }}</th><th scope="col">{{ _("Target") }}</th><th scope="col">{{ _("By") }}</th><th scope="col">{{ _("Address") }}</th></tr></thead>
+    <tbody>
+      {% for e in events %}
+      <tr>
+        <td class="nowrap t-small" data-label="{{ _('Date') }}">{{ t.moment(e.created_at) }}</td>
+        <th scope="row">{{ _(audit_events.get(e.event, e.event)) }}</th>
+        <td data-label="{{ _('Target') }}">{{ e.target or "—" }}</td>
+        <td data-label="{{ _('By') }}">{{ e.actor }}</td>
+        <td data-label="{{ _('Address') }}" class="t-small">{{ e.ip or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if pages > 1 %}
+<nav class="actions" aria-label="{{ _('Pages') }}">
+  {% if page > 1 %}<a class="btn btn-secondary btn-small" href="/security/audit?page={{ page - 1 }}">{{ _("Previous") }}</a>{% endif %}
+  <span class="t-small t-muted">{{ _("Page {page} of {pages}", page=page, pages=pages) }}</span>
+  {% if page < pages %}<a class="btn btn-secondary btn-small" href="/security/audit?page={{ page + 1 }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

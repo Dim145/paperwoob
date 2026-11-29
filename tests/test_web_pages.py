@@ -1,0 +1,508 @@
+"""J3: interface pages, generated account form, background synchronisation,
+history, escaping of external data and translations."""
+
+from __future__ import annotations
+
+import re
+import shutil
+from collections.abc import Iterator
+from contextlib import ExitStack
+from pathlib import Path
+
+import pytest
+import respx
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from conftest import FAKE_MODULES, TotpClock
+from fake_paperless import BASE, TOKEN, FakePaperless
+from paperwoob.accounts import AccountService
+from paperwoob.config import Settings, load_settings
+from paperwoob.db.models import Account, AuditLog, Document, Run
+from paperwoob.enums import AccountStatus, DocumentStatus
+from paperwoob.module_paths import installed_modules_dir
+from paperwoob.paperless.client import PaperlessClient
+from paperwoob.paperless.target import resolve_target
+from paperwoob.sync.paperless_sink import PaperlessSink
+from paperwoob.sync.runner import SyncRunner
+from paperwoob.sync.sinks import Sink
+from paperwoob.vault import Vault
+from paperwoob.web.app import create_app
+from web_helpers import Browser, strong_password
+
+PAGES = (
+    "/",
+    "/accounts",
+    "/accounts/new",
+    "/history",
+    "/runs",
+    "/modules",
+    "/settings",
+    "/security",
+    "/security/audit",
+    "/security/password",
+)
+
+
+@pytest.fixture
+def paperless() -> Iterator[FakePaperless]:
+    fake = FakePaperless()
+    with respx.mock(assert_all_called=False) as router:
+        fake.install(router)
+        yield fake
+
+
+@pytest.fixture
+def web_settings(base_env: dict[str, str]) -> Settings:
+    return load_settings(
+        {**base_env, "PAPERWOOB_PAPERLESS_URL": BASE, "PAPERWOOB_PAPERLESS_TOKEN": TOKEN}
+    )
+
+
+@pytest.fixture
+def web_engine(web_settings: Settings) -> Iterator[Engine]:
+    from paperwoob.db.engine import create_db_engine
+    from paperwoob.db.migrate import upgrade_to_head
+
+    engine = create_db_engine(web_settings.database_path)
+    upgrade_to_head(engine)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def installed(web_settings: Settings) -> Path:
+    """The fake module, installed where the interface looks for modules."""
+    target = installed_modules_dir(web_settings) / "paperwoob_fake"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(FAKE_MODULES / "paperwoob_fake", target)
+    return target
+
+
+@pytest.fixture
+def runner(web_settings: Settings, web_engine: Engine) -> Iterator[SyncRunner]:
+    vault = Vault(web_settings.secret_keys)
+
+    def sink(stack: ExitStack) -> Sink:
+        with Session(web_engine) as db:
+            target = resolve_target(web_settings, db, vault)
+        assert target is not None
+        client = stack.enter_context(PaperlessClient(target))
+        return PaperlessSink(client, sleep=lambda _s: None)
+
+    value = SyncRunner(web_settings, web_engine, vault, sink_factory=sink)
+    yield value
+    value.shutdown()
+
+
+@pytest.fixture
+def ui(
+    web_settings: Settings,
+    web_engine: Engine,
+    runner: SyncRunner,
+    paperless: FakePaperless,
+    installed: Path,
+    totp_clock: TotpClock,
+) -> Browser:
+    browser = Browser(create_app(web_settings, web_engine, runner=runner))
+    browser.totp_code = totp_clock.code
+    browser.password = strong_password()  # type: ignore[attr-defined]
+    browser.setup_admin("admin", browser.password)  # type: ignore[attr-defined]
+    browser.get("/setup/done")
+    return browser
+
+
+def _account(engine: Engine, settings: Settings, name: str, login: str) -> int:
+    with Session(engine) as db:
+        account = AccountService(db, Vault(settings.secret_keys)).create(
+            name, "paperwoob_fake", {"login": login, "password": "pw-" + login}
+        )
+        db.commit()
+        return account.id
+
+
+# ---------------------------------------------------------- pages
+
+
+def test_every_page_renders(ui: Browser) -> None:
+    for path in PAGES:
+        response = ui.get(path)
+        assert response.status_code == 200, path
+        assert response.headers["content-type"].startswith("text/html")
+        # ES-26: no inline script or style anywhere.
+        assert "<script>" not in response.text
+        assert " style=" not in response.text
+        assert "<style" not in response.text
+        assert 'aria-current="page"' in response.text or path == "/accounts/new"
+
+
+def test_static_assets_are_served_with_their_type(ui: Browser) -> None:
+    css = ui.get("/static/css/app.css?v=1")
+    assert css.status_code == 200
+    assert css.headers["content-type"].startswith("text/css")
+    assert "max-age" in css.headers["cache-control"]
+    js = ui.get("/static/vendor/htmx-2.0.11.min.js")
+    assert js.headers["content-type"].startswith(("text/javascript", "application/javascript"))
+    font = ui.get("/static/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2")
+    assert font.status_code == 200
+    assert ui.get("/static/../app.py").status_code == 404
+
+
+def test_vendored_htmx_is_the_verified_release() -> None:
+    import hashlib
+
+    path = Path(__file__).resolve().parents[1] / "src/paperwoob/web/static/vendor"
+    digest = hashlib.sha256((path / "htmx-2.0.11.min.js").read_bytes()).hexdigest()
+    # Checked against the npm registry integrity of htmx.org 2.0.11 (see CHANGELOG).
+    assert digest == "d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717"
+
+
+def test_unknown_page_is_a_404_page(ui: Browser) -> None:
+    response = ui.get("/does-not-exist")
+    assert response.status_code == 404
+    assert "Page not found." in response.text
+
+
+# ---------------------------------------------------------- account creation (EF-10, WM-30..35)
+
+
+def test_generated_form_follows_the_module(ui: Browser) -> None:
+    page = ui.get("/accounts/new")
+    assert "paperwoob_fake" in page.text
+    form = ui.get("/accounts/new?module=paperwoob_fake")
+    assert form.status_code == 200
+    text = form.text
+    assert 'name="p-login"' in text and 'name="p-password"' in text
+    assert 'type="password"' in text
+    # WM-31: transient values never appear.
+    assert "p-otp" not in text and "p-request_information" not in text
+    # WM-32: optional parameters are folded in the advanced section.
+    advanced = text.split('<details class="disclosure">', 1)[1]
+    assert 'name="p-delay"' in advanced
+    # WM-33: the secret offers both storage modes.
+    assert 'name="mode-password" value="ask"' in text
+
+
+def test_add_account_test_then_save(ui: Browser, web_engine: Engine, fake_login: str) -> None:
+    ui.get("/accounts/new?module=paperwoob_fake")
+    base = {
+        "module": "paperwoob_fake",
+        "name": "Fake <b>operator</b>",
+        "p-login": fake_login,
+        "mode-password": "stored",
+        "doc_types": ["bill", "payslip"],
+        "initial_import": "all",
+    }
+    bad = ui.post("/accounts/new", {**base, "p-password": "wrong-password", "action": "test"})
+    assert bad.status_code == 200
+    assert "Login failed" in bad.text
+    good = ui.post("/accounts/new", {**base, "p-password": "pw-" + fake_login, "action": "test"})
+    assert "Login succeeded" in good.text
+    # EF-11: the secret is never sent back to the browser.
+    assert "pw-" + fake_login not in good.text
+    draft = re.search(r'name="draft" value="([^"]+)"', good.text)
+    assert draft
+    # Saving reuses the secret typed before the test, without retyping it.
+    saved = ui.post(
+        "/accounts/new", {**base, "p-password": "", "draft": draft.group(1), "action": "save"}
+    )
+    assert saved.status_code == 303, saved.text[:2000]
+    with Session(web_engine) as db:
+        account = db.scalar(select(Account))
+        assert account is not None
+        assert account.doc_types == ["bill", "payslip"]
+        assert account.config_enc and ("pw-" + fake_login).encode() not in account.config_enc
+        assert db.scalar(select(AuditLog).where(AuditLog.event == "account.created"))
+    detail = ui.get(saved.headers["location"])
+    assert detail.status_code == 200
+    # ES-28: external and user data is escaped.
+    assert "Fake &lt;b&gt;operator&lt;/b&gt;" in detail.text
+    assert "<b>operator</b>" not in detail.text
+
+
+def test_required_and_module_rules_are_enforced(ui: Browser) -> None:
+    ui.get("/accounts/new?module=paperwoob_fake")
+    base = {
+        "module": "paperwoob_fake",
+        "name": "X",
+        "mode-password": "stored",
+        "doc_types": ["bill"],
+        "action": "save",
+    }
+    missing = ui.post("/accounts/new", {**base, "p-login": "", "p-password": ""})
+    assert missing.status_code == 400
+    assert "This field is required." in missing.text
+    # The module's regular expression is evaluated in a worker, not here.
+    refused = ui.post("/accounts/new", {**base, "p-login": "a b", "p-password": "secret-value"})
+    assert refused.status_code == 400
+    assert "The module refuses this value." in refused.text
+    number = ui.post(
+        "/accounts/new", {**base, "p-login": "abc", "p-password": "x" * 8, "p-documents": "many"}
+    )
+    assert "Enter a whole number." in number.text
+
+
+# ---------------------------------------------------------- synchronisation (EF-31, EF-34)
+
+
+def test_sync_now_runs_in_the_background(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    runner: SyncRunner,
+    paperless: FakePaperless,
+    fake_login: str,
+) -> None:
+    account_id = _account(web_engine, web_settings, "Operator", fake_login)
+    ui.get(f"/accounts/{account_id}")
+    response = ui.post(f"/accounts/{account_id}/sync")
+    assert response.headers["location"].endswith("msg=sync_started")
+    assert runner.wait_idle(60)
+    with Session(web_engine) as db:
+        account = db.get(Account, account_id)
+        assert account is not None and account.status is AccountStatus.OK
+        statuses = {d.status for d in db.scalars(select(Document))}
+        assert statuses == {DocumentStatus.IMPORTED}
+        run_id = db.scalar(select(Run.id))
+    assert paperless.uploads
+    page = ui.get(f"/accounts/{account_id}")
+    assert "Imported" in page.text
+    assert f"{BASE}/documents/" in page.text
+    history = ui.get(f"/history?account={account_id}&status=imported")
+    assert history.status_code == 200
+    assert history.text.count('class="badge badge-success"') >= 3
+    assert ui.get(f"/runs/{run_id}").status_code == 200
+    assert ui.get("/").status_code == 200
+
+
+def test_simulation_writes_its_plan_in_the_log(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    runner: SyncRunner,
+    paperless: FakePaperless,
+    fake_login: str,
+) -> None:
+    account_id = _account(web_engine, web_settings, "Operator", fake_login)
+    ui.get(f"/accounts/{account_id}")
+    assert ui.post(f"/accounts/{account_id}/simulate").status_code == 303
+    assert runner.wait_idle(60)
+    assert not paperless.uploads
+    with Session(web_engine) as db:
+        run = db.scalar(select(Run))
+        assert run is not None
+        assert "would import:" in (run.log or "")
+    page = ui.get(f"/runs/{run.id}")
+    assert "would import:" in page.text
+
+
+def test_secrets_asked_at_each_connection(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    runner: SyncRunner,
+    fake_login: str,
+) -> None:
+    with Session(web_engine) as db:
+        account = AccountService(db, Vault(web_settings.secret_keys)).create(
+            "Asked", "paperwoob_fake", {"login": fake_login}, {"password": "ask"}
+        )
+        db.commit()
+        account_id = account.id
+    ui.get(f"/accounts/{account_id}")
+    response = ui.post(f"/accounts/{account_id}/sync")
+    assert response.headers["location"] == f"/accounts/{account_id}/sync"
+    ui.get(response.headers["location"])
+    started = ui.post(f"/accounts/{account_id}/sync", {"secret-password": "pw-" + fake_login})
+    assert started.headers["location"].endswith("msg=sync_started")
+    assert runner.wait_idle(60)
+    with Session(web_engine) as db:
+        assert db.get(Account, account_id).status is AccountStatus.OK  # type: ignore[union-attr]
+
+
+# ---------------------------------------------------------- classification (EF-21..23)
+
+
+def test_title_preview_and_classification(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    paperless: FakePaperless,
+    fake_login: str,
+) -> None:
+    account_id = _account(web_engine, web_settings, "Operator", fake_login)
+    page = ui.get(f"/accounts/{account_id}")
+    assert "Telecom" in page.text  # live Paperless list (EF-22)
+    preview = ui.post(
+        f"/accounts/{account_id}/preview",
+        {"title": "{account} {label.__class__}"},
+        headers={"HX-Request": "true"},
+    )
+    assert preview.status_code == 200
+    assert 'id="title-preview"' in preview.text
+    assert "__class__" not in preview.text.split("field-error", 1)[0]
+    ok = ui.post(f"/accounts/{account_id}/preview", {"title": "{account} – {date:%Y}"})
+    assert "Operator" in ok.text
+    saved = ui.post(
+        f"/accounts/{account_id}/classification",
+        {
+            "correspondent": "1",
+            "document_type": "2",
+            "tags": ["1"],
+            "title": "{account}",
+            "new_tags": "Fresh tag",
+        },
+    )
+    assert saved.status_code == 303
+    assert ("tags", {"name": "Fresh tag", "matching_algorithm": 0}) in paperless.created_objects
+    with Session(web_engine) as db:
+        mapping = db.get(Account, account_id).mapping  # type: ignore[union-attr]
+    assert mapping["correspondent"] == 1 and mapping["document_type"] == 2
+    assert len(mapping["tags"]) == 2 and mapping["title"] == "{account}"
+    bad = ui.post(f"/accounts/{account_id}/classification", {"title": "{label.__class__}"})
+    assert bad.status_code == 400
+
+
+# ---------------------------------------------------------- history (EF-62)
+
+
+def test_retry_and_ignore(
+    ui: Browser, web_engine: Engine, web_settings: Settings, fake_login: str
+) -> None:
+    account_id = _account(web_engine, web_settings, "Operator", fake_login)
+    with Session(web_engine) as db:
+        db.add_all(
+            [
+                Document(
+                    account_id=account_id,
+                    label="Broken",
+                    remote_id="1",
+                    status=DocumentStatus.FAILED_PERMANENT,
+                    attempts=5,
+                ),
+                Document(
+                    account_id=account_id,
+                    label="Unwanted",
+                    remote_id="2",
+                    status=DocumentStatus.FAILED_TRANSIENT,
+                ),
+            ]
+        )
+        db.commit()
+        broken, unwanted = (d.id for d in db.scalars(select(Document).order_by(Document.id)))
+    ui.get("/history")
+    assert (
+        ui.post(f"/history/{broken}/retry", {"back": "/history?status=failed_permanent"}).headers[
+            "location"
+        ]
+        == "/history?status=failed_permanent&msg=retried"
+    )
+    ui.get("/history")
+    assert (
+        ui.post(f"/history/{unwanted}/ignore", {"back": "https://evil.example/"}).headers[
+            "location"
+        ]
+        == "/history?msg=ignored"
+    )
+    with Session(web_engine) as db:
+        assert db.get(Document, broken).status is DocumentStatus.FAILED_TRANSIENT  # type: ignore[union-attr]
+        assert db.get(Document, broken).attempts == 0  # type: ignore[union-attr]
+        assert db.get(Document, unwanted).status is DocumentStatus.SKIPPED  # type: ignore[union-attr]
+
+
+def test_history_filters_are_validated(ui: Browser) -> None:
+    for query in ("status=bogus", "type=<script>", "start=yesterday", "account=1%20OR%201=1"):
+        response = ui.get("/history?" + query)
+        assert response.status_code == 200
+        assert "<script>" not in response.text
+
+
+# ---------------------------------------------------------- deletion (EF-12, ES-24)
+
+
+def test_deleting_an_account_needs_reauthentication_and_its_name(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    fake_login: str,
+) -> None:
+    account_id = _account(web_engine, web_settings, "Operator", fake_login)
+    with Session(web_engine) as db:
+        from paperwoob.db.models import WebSession
+
+        for row in db.scalars(select(WebSession)):
+            row.reauth_at = None
+        db.commit()
+    first = ui.get(f"/accounts/{account_id}/delete")
+    assert first.headers["location"].startswith("/reauth")
+    ui.get(first.headers["location"])
+    back = ui.post("/reauth", {"password": ui.password, "next": f"/accounts/{account_id}/delete"})  # type: ignore[attr-defined]
+    page = ui.get(back.headers["location"])
+    assert page.status_code == 200
+    wrong = ui.post(f"/accounts/{account_id}/delete", {"confirm_name": "Other"})
+    assert "error=name" in wrong.headers["location"]
+    ui.get(f"/accounts/{account_id}/delete")
+    done = ui.post(
+        f"/accounts/{account_id}/delete", {"confirm_name": "Operator", "keep_history": "on"}
+    )
+    assert done.headers["location"] == "/accounts?msg=deleted"
+    with Session(web_engine) as db:
+        assert db.get(Account, account_id) is None
+
+
+# ---------------------------------------------------------- settings and translations (EF-65)
+
+
+def test_settings_show_environment_values_locked(ui: Browser) -> None:
+    page = ui.get("/settings")
+    assert f'value="{BASE}" readonly' in page.text
+    assert TOKEN not in page.text
+
+
+def test_type_table_is_saved(ui: Browser, web_engine: Engine) -> None:
+    from paperwoob.db.models import TypeMapping
+
+    ui.get("/settings")
+    response = ui.post(
+        "/settings/classification",
+        {"system_tag": "paperwoob", "type-bill": "1", "type-payslip": "2", "year_tag": "on"},
+    )
+    assert response.status_code == 303
+    with Session(web_engine) as db:
+        table = {r.woob_type: r.paperless_document_type_id for r in db.scalars(select(TypeMapping))}
+    assert table == {"bill": 1, "payslip": 2}
+
+
+def test_interface_in_french(ui: Browser) -> None:
+    ui.get("/settings")
+    assert ui.post("/settings/language", {"language": "fr"}).status_code == 303
+    page = ui.get("/")
+    assert '<html lang="fr">' in page.text
+    assert "Tableau de bord" in page.text
+    ui.get("/settings")
+    ui.post("/settings/language", {"language": "en"})
+    assert "Dashboard" in ui.get("/").text
+
+
+def test_synchronise_all(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    runner: SyncRunner,
+    paperless: FakePaperless,
+    fake_login: str,
+) -> None:
+    first = _account(web_engine, web_settings, "First", fake_login)
+    second = _account(web_engine, web_settings, "Second", fake_login + "b")
+    with Session(web_engine) as db:
+        disabled = db.get(Account, second)
+        assert disabled is not None
+        disabled.enabled = False
+        db.commit()
+    ui.get("/")
+    response = ui.post("/accounts/sync-all")
+    assert response.headers["location"] == "/?msg=sync_all_started"
+    assert runner.wait_idle(60)
+    with Session(web_engine) as db:
+        assert db.get(Account, first).last_run_at is not None  # type: ignore[union-attr]
+        assert db.get(Account, second).last_run_at is None  # type: ignore[union-attr]

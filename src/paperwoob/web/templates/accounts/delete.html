@@ -1,0 +1,30 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Delete {name}", name=account.name) }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <a class="back-link" href="/accounts/{{ account.id }}">{{ m.icon_back() }}{{ account.name }}</a>
+  <h1 class="t-title">{{ _("Delete {name}", name=account.name) }}</h1>
+  <p class="t-summary">{{ _("Its parameters, its website session and its run logs are erased. The documents already in Paperless are not touched.") }}</p>
+</div>
+{% if ctx.request.query_params.get("error") == "name" %}
+<div class="alert alert-error" role="alert"><p>{{ _("The name typed does not match.") }}</p></div>
+{% endif %}
+<div class="card"><div class="card-body">
+  <form class="form" method="post" action="/accounts/{{ account.id }}/delete">
+    {{ m.csrf() }}
+    <label class="choice">
+      <input type="checkbox" name="keep_history" value="on" checked>
+      <span class="choice-text">
+        <span>{{ _("Keep the history") }}</span>
+        <span class="t-small t-muted">{{ ngettext("{count} document, reduced to its label and date.", "{count} documents, reduced to their label and date.", documents) }}</span>
+      </span>
+    </label>
+    {{ m.field_text("confirm_name", _("Type the name of the account to confirm"), required=true, autocomplete="off") }}
+    <div class="actions">
+      <a class="btn btn-secondary" href="/accounts/{{ account.id }}" autofocus>{{ _("Keep the account") }}</a>
+      <button class="btn btn-danger" type="submit">{{ _("Delete for good") }}</button>
+    </div>
+  </form>
+</div></div>
+{% endblock %}

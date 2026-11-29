@@ -14,8 +14,8 @@ Last review: milestone J2, 2026-11-29.
 | ES-01 | AES-256-GCM, HKDF sub-keys per purpose, AAD binding, key id | done | `paperwoob.vault` (purposes: credentials, sessions, settings, auth; AAD = purpose + table + column + row); `tests/test_vault.py` |
 | ES-02 | Master key never in `/data`, never logged, never sent to workers; `rotate-key` | done | Workers get an explicit environment without any `PAPERWOOB_*` variable; atomic `rotate-key` (`paperwoob.rotation`, every `_enc` column registered, enforced by a test) |
 | ES-03 | Decrypt at use time; workers get only their account's secrets via stdin | done | `AccountService.params` decrypts per synchronisation; secrets only in the `open` frame on stdin; never on the command line (test) |
-| ES-04 | argon2id, TOTP secret encrypted, hashed recovery codes and API tokens, constant-time comparisons | planned (J3/J5) | Schema stores hashes only |
-| ES-05 | Secrets never sent to the browser nor in URLs | planned (J3) | |
+| ES-04 | argon2id, TOTP secret encrypted, hashed recovery codes and API tokens, constant-time comparisons | done (API tokens: J5) | `paperwoob.auth.passwords` (argon2id, dummy verification for unknown users), TOTP secret in the vault (purpose AUTH), replay refused (last step stored), recovery codes of ~99 bits stored as SHA-256, `hmac.compare_digest` everywhere |
+| ES-05 | Secrets never sent to the browser nor in URLs | done | Secret fields shown as “set”, never re-rendered; secrets typed before a connection test kept server-side in memory (opaque draft key, 15 min); tests check the password never appears in pages |
 | ES-06 | Log masking: known secrets, sensitive names, token patterns; no locals in tracebacks | done | `paperwoob.logging_setup` (linear-time patterns); worker side masks its parameters and 2FA answers; main side re-masks worker stderr with the account's values and session strings before storing run logs; module tracebacks are masked and bounded |
 | ES-07 | No home-made cryptography | done | Only stdlib `secrets`/`hmac` so far; `cryptography` in J1 |
 
@@ -35,17 +35,17 @@ Last review: milestone J2, 2026-11-29.
 
 | Id | Requirement | Status | Evidence / notes |
 |---|---|---|---|
-| ES-20 | `local` and `proxy` modes, no unauthenticated mode | partial | Config validated (`proxy` requires trusted proxies); auth in J3 |
-| ES-21 | Identity header only from trusted proxies | planned (J3) | |
-| ES-22 | Server-side sessions, 256-bit id, cookie flags, expiry | planned (J3) | Schema stores only the SHA-256 of the session id |
-| ES-23 | Rate limiting with progressive lockout, uniform errors | planned (J3) | |
-| ES-24 | Recent re-authentication for sensitive actions | planned (J3) | |
-| ES-25 | CSRF tokens + `Origin`/`Referer` checks | planned (J3) | |
-| ES-26 | Strict CSP and security headers, HSTS over HTTPS | done | `paperwoob.web.middleware`, `tests/test_web.py`, checked in the hardened run |
-| ES-27 | `Host` validation; `X-Forwarded-*` only from trusted proxies | done | Host middleware (only `/healthz` exempt); uvicorn `forwarded_allow_ips` limited to `PAPERWOOB_TRUSTED_PROXIES` |
-| ES-28 | External data untrusted, autoescape, strict icon content types | planned (J3) | |
-| ES-29 | Server-side validation, restricted title formatter | partial | Restricted title formatter: only EF-23 variables, no attribute/index access or conversion, safe strftime specs only (injection tests); form validation in J3 |
-| ES-30 | Append-only audit log | partial | SQLite triggers reject UPDATE and DELETE of rows younger than 30 days (`tests/test_db.py`); events recorded from J3 |
+| ES-20 | `local` and `proxy` modes, no unauthenticated mode | done | Every page requires a user (`require_user`); TOTP optional or mandatory (`PAPERWOOB_REQUIRE_TOTP`), recovery codes; setup wizard behind the one-time installation token (EF-01) |
+| ES-21 | Identity header only from trusted proxies | done | Own `ForwardedMiddleware` keeps the direct peer; header from another address → 403 + audit (`tests/test_web_auth.py`). In proxy mode re-authentication is delegated to the proxy (to confirm) |
+| ES-22 | Server-side sessions, 256-bit id, cookie flags, expiry | done | `paperwoob.auth.sessions`: SHA-256 of a 256-bit token, idle and maximum age, new id at login, logout deletes, list and revoke on the security page; `HttpOnly`, `SameSite=Strict`, `Secure` + `__Host-` prefix over HTTPS (tests) |
+| ES-23 | Rate limiting with progressive lockout, uniform errors | done (API: J5) | In-memory limiter (5 free failures, then 1 s doubling up to 15 min) on login (per IP and per user name, known or not), TOTP, installation token, re-authentication; one message for unknown user and wrong password (tests) |
+| ES-24 | Recent re-authentication for sensitive actions | done for J3 actions | 5 minutes: editing account parameters/secrets, deleting an account, Paperless settings, disabling TOTP, new recovery codes. Module and token actions follow in J4/J5 |
+| ES-25 | CSRF tokens + `Origin`/`Referer` checks | done | App-wide dependency on every unsafe request: HMAC token bound to the session (or pre-session) cookie, form field or `X-CSRF-Token` (HTMX); real `Origin`/`Referer` must match. With `Referrer-Policy: no-referrer` browsers send `Origin: null`: `Sec-Fetch-Site: same-origin` is then required (decision to confirm) |
+| ES-26 | Strict CSP and security headers, HSTS over HTTPS | done | `paperwoob.web.middleware`; no inline script/style in any page (test); vendored HTMX 2.0.11 (hash pinned by a test) configured without eval, injected styles or history cache |
+| ES-27 | `Host` validation; `X-Forwarded-*` only from trusted proxies | done | Host middleware (only `/healthz` exempt); `ForwardedMiddleware` honours `X-Forwarded-For/Proto` only from `PAPERWOOB_TRUSTED_PROXIES` |
+| ES-28 | External data untrusted, autoescape, strict icon content types | done (icons: J4) | Jinja2 `autoescape=True`, no `safe` filter, `StrictUndefined`; module regular expressions only evaluated in workers; escaping test with HTML in an account name |
+| ES-29 | Server-side validation, restricted title formatter | done | Restricted title formatter (injection tests, live preview included); bounded URL-encoded form parser (64 KiB, 300 fields, no multipart); generated form checked server-side and by the module in a worker |
+| ES-30 | Append-only audit log | done | SQLite triggers; events: logins (success/failure), re-authentication, TOTP changes, session revocations, account creation/update/deletion/secret change, settings, key rotation; read-only pages |
 
 ## Paperless, personal data, network
 

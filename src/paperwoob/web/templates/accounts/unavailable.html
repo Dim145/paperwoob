@@ -1,0 +1,10 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ account.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <a class="back-link" href="/accounts/{{ account.id }}">{{ m.icon_back() }}{{ account.name }}</a>
+  <h1 class="t-title">{{ _("Module unavailable") }}</h1>
+</div>
+<div class="alert alert-error" role="alert"><p>{{ error }}</p></div>
+{% endblock %}

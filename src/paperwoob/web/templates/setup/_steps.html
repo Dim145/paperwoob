@@ -1,0 +1,9 @@
+{% import "macros.html" as m with context %}
+<ol class="steps" aria-label="{{ _('Setup steps') }}">
+  {% for label, state in steps %}
+  <li class="step{% if state == 'done' %} step-done{% endif %}"{% if state == 'current' %} aria-current="step"{% endif %}>
+    <span class="step-mark" aria-hidden="true">{% if state == 'done' %}{{ m.icon_check() }}{% else %}{{ loop.index }}{% endif %}</span>
+    <span>{{ _(label) }}</span>
+  </li>
+  {% endfor %}
+</ol>

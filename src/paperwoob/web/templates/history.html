@@ -1,0 +1,97 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("History") }}{% endblock %}
+{% block content %}
+<div class="title-row">
+  <h1 class="t-title">{{ _("History") }}</h1>
+  <span class="spacer"></span>
+  <a class="btn btn-secondary" href="/runs">{{ _("Run logs") }}</a>
+</div>
+{{ m.flash(message, messages) }}
+<form class="filters" method="get" action="/history" role="search" aria-label="{{ _('Filters') }}">
+  <div class="field">
+    <label for="h-account">{{ _("Account") }}</label>
+    <select id="h-account" name="account">
+      <option value="">{{ _("All") }}</option>
+      {% for a in accounts %}<option value="{{ a.id }}"{% if filters.account == a.id|string %} selected{% endif %}>{{ a.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="h-status">{{ _("Status") }}</label>
+    <select id="h-status" name="status">
+      <option value="">{{ _("All") }}</option>
+      {% for s in statuses %}<option value="{{ s.value }}"{% if filters.status == s.value %} selected{% endif %}>{{ _(document_status(s)[0]) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="h-type">{{ _("Type") }}</label>
+    <select id="h-type" name="type">
+      <option value="">{{ _("All") }}</option>
+      {% for ty in types %}<option value="{{ ty }}"{% if filters.type == ty %} selected{% endif %}>{{ _(document_type(ty)) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="h-start">{{ _("From") }}</label>
+    <input type="date" id="h-start" name="start" value="{{ filters.start }}">
+  </div>
+  <div class="field">
+    <label for="h-end">{{ _("To") }}</label>
+    <input type="date" id="h-end" name="end" value="{{ filters.end }}">
+  </div>
+  <div class="actions">
+    <button class="btn btn-secondary" type="submit">{{ _("Filter") }}</button>
+    {% if active %}<a class="btn btn-quiet" href="/history">{{ _("Reset") }}</a>{% endif %}
+  </div>
+</form>
+<p class="t-small t-muted" role="status">{{ ngettext("{count} document", "{count} documents", total) }}</p>
+{% if docs %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="{{ _('Documents') }}">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Date") }}</th>
+        <th scope="col">{{ _("Document") }}</th>
+        <th scope="col">{{ _("Type") }}</th>
+        <th scope="col">{{ _("Status") }}</th>
+        <th scope="col" class="col-actions">{{ _("Actions") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for doc in docs %}
+      <tr>
+        <td class="t-small t-muted nowrap" data-label="{{ _('Date') }}">{{ t.day(doc.doc_date or doc.discovered_at) }}</td>
+        <td>
+          <span class="cell-title">
+            <span class="t-strong">{{ doc.label }}</span>
+            <span class="t-small t-muted">{{ account_names.get(doc.account_id, _("Deleted account")) }}{% if doc.subscription_id in sub_names %} · {{ sub_names[doc.subscription_id] }}{% endif %}</span>
+            {% if doc.error_message %}<span class="t-small field-error">{{ doc.error_message }}</span>{% endif %}
+          </span>
+        </td>
+        <td class="t-small" data-label="{{ _('Type') }}">{{ _(document_type(doc.doc_type)) }}</td>
+        <td data-label="{{ _('Status') }}">{{ m.document_badge(doc.status) }}</td>
+        <td class="col-actions t-small">
+          {% set link = doc_link(paperless_base, doc.paperless_document_id) %}
+          {% if link %}<a href="{{ link }}" rel="noreferrer noopener" target="_blank">{{ _("Open in Paperless") }}<span class="visually-hidden"> {{ doc.label }}</span></a>{% endif %}
+          {% if doc.status in retryable %}
+          <form class="inline-form" method="post" action="/history/{{ doc.id }}/retry">{{ m.csrf() }}<input type="hidden" name="back" value="{{ back }}"><button class="link-button" type="submit">{{ _("Retry") }}<span class="visually-hidden"> {{ doc.label }}</span></button></form>
+          {% endif %}
+          {% if doc.status in ignorable %}
+          <form class="inline-form" method="post" action="/history/{{ doc.id }}/ignore">{{ m.csrf() }}<input type="hidden" name="back" value="{{ back }}"><button class="link-button" type="submit">{{ _("Ignore") }}<span class="visually-hidden"> {{ doc.label }}</span></button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if pages > 1 %}
+<nav class="actions" aria-label="{{ _('Pages') }}">
+  {% if page > 1 %}<a class="btn btn-secondary btn-small" href="/history?{{ page_query(page - 1) }}">{{ _("Previous") }}</a>{% endif %}
+  <span class="t-small t-muted">{{ _("Page {page} of {pages}", page=page, pages=pages) }}</span>
+  {% if page < pages %}<a class="btn btn-secondary btn-small" href="/history?{{ page_query(page + 1) }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="card card-empty"><p>{{ _("No document matches.") }}</p></div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="standalone" id="main">
+  <div class="standalone-card{% block card_class %}{% endblock %}">
+    <p class="brand"><span class="t-brand">paperwoob</span></p>
+    {% block content %}{% endblock %}
+  </div>
+</main>
+{% endblock %}

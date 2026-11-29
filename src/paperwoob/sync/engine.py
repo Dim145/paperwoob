@@ -48,6 +48,7 @@ MAX_ATTEMPTS: Final = 5
 #: Consecutive worker failures before the module is considered broken (section 10).
 WORKER_FAILURES_BEFORE_MODULE_ERROR: Final = 3
 _MAX_LOG: Final = 200_000
+_MAX_PLANNED_IN_LOG: Final = 500
 
 #: Documents never fetched again automatically.
 FINAL_STATUSES: Final = frozenset(
@@ -289,6 +290,13 @@ class SyncEngine:
             finally:
                 if not dry_run:
                     account.last_run_at = _now()
+                # EF-34: the simulation result stays readable in the run log.
+                for planned in report.planned[:_MAX_PLANNED_IN_LOG]:
+                    details = ", ".join(f"{k}={v}" for k, v in planned.details.items())
+                    log.append(
+                        f"would import: [{planned.subscription}] {planned.date or '-'} "
+                        f"{planned.label} ({planned.type or '?'}) {details}".rstrip()
+                    )
                 run.status = report.status
                 run.finished_at = _now()
                 run.counters = dict(report.counters)

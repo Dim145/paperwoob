@@ -1,0 +1,36 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Run logs") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  {{ m.back("/history", "History") }}
+  <h1 class="t-title">{{ _("Run logs") }}</h1>
+</div>
+{% if runs %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="{{ _('Run logs') }}">
+  <table class="table">
+    <thead><tr><th scope="col">{{ _("Run") }}</th><th scope="col">{{ _("Account") }}</th><th scope="col">{{ _("Started") }}</th><th scope="col">{{ _("Result") }}</th><th scope="col">{{ _("Status") }}</th></tr></thead>
+    <tbody>
+      {% for run in runs %}
+      <tr>
+        <th scope="row"><a href="/runs/{{ run.id }}">{{ _(run_modes[run.mode]) }} #{{ run.id }}</a></th>
+        <td data-label="{{ _('Account') }}">{{ names.get(run.account_id, "—") }}</td>
+        <td data-label="{{ _('Started') }}" class="nowrap">{{ t.moment(run.started_at or run.created_at) }}</td>
+        <td data-label="{{ _('Result') }}" class="t-small">{{ _("{imported} imported, {failed} failed", imported=run.counters.get("imported", 0), failed=run.counters.get("failed", 0)) }}</td>
+        <td data-label="{{ _('Status') }}">{{ m.run_badge(run.status) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if pages > 1 %}
+<nav class="actions" aria-label="{{ _('Pages') }}">
+  {% if page > 1 %}<a class="btn btn-secondary btn-small" href="/runs?page={{ page - 1 }}">{{ _("Previous") }}</a>{% endif %}
+  <span class="t-small t-muted">{{ _("Page {page} of {pages}", page=page, pages=pages) }}</span>
+  {% if page < pages %}<a class="btn btn-secondary btn-small" href="/runs?page={{ page + 1 }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="card card-empty"><p>{{ _("No run yet.") }}</p></div>
+{% endif %}
+{% endblock %}

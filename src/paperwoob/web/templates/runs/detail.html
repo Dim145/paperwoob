@@ -1,0 +1,25 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _(run_modes[run.mode]) }} #{{ run.id }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  {% if account %}<a class="back-link" href="/accounts/{{ account.id }}">{{ m.icon_back() }}{{ account.name }}</a>{% else %}{{ m.back("/runs", "Run logs") }}{% endif %}
+  <div class="title-row">
+    <h1 class="t-title">{{ _(run_modes[run.mode]) }} #{{ run.id }}</h1>
+    {{ m.run_badge(run.status) }}
+  </div>
+  <p class="t-muted">{{ _("Started {start}, finished {end}.", start=t.moment(run.started_at), end=t.moment(run.finished_at)) }}</p>
+</div>
+{% if run.counters %}
+<div class="card"><div class="card-body">
+  <ul class="counters">
+    {% for key, value in run.counters.items() %}<li><span class="t-small t-muted">{{ key }}</span> <span class="t-strong num">{{ value }}</span></li>{% endfor %}
+  </ul>
+</div></div>
+{% endif %}
+<section class="section" aria-labelledby="log-title">
+  <h2 class="t-section" id="log-title">{{ _("Log") }}</h2>
+  <p class="t-small t-muted">{{ _("Secrets are always masked in the logs.") }}</p>
+  <div class="card"><pre class="log">{{ run.log or _("Empty log.") }}</pre></div>
+</section>
+{% endblock %}

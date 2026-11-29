@@ -1,0 +1,38 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Add an account") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  {{ m.back("/accounts", "All the accounts") }}
+  <h1 class="t-title">{{ _("Add an account") }}</h1>
+</div>
+<ol class="steps" aria-label="{{ _('Steps') }}">
+  <li class="step" aria-current="step"><span class="step-mark" aria-hidden="true">1</span><span>{{ _("Module") }}</span></li>
+  <li class="step"><span class="step-mark" aria-hidden="true">2</span><span>{{ _("Parameters") }}</span></li>
+  <li class="step"><span class="step-mark" aria-hidden="true">3</span><span>{{ _("Test and first import") }}</span></li>
+</ol>
+{% if error is defined and error %}<div class="alert alert-error" role="alert"><p>{{ error }}</p></div>{% endif %}
+<section class="section" aria-labelledby="modules-title">
+  <div class="section-intro">
+    <h2 class="t-section" id="modules-title">{{ _("Which website?") }}</h2>
+    <p class="t-small t-muted">{{ _("Choose the woob module of the website. Each module knows how to log in to one website and fetch its documents.") }}</p>
+  </div>
+  {% if modules %}
+  <form class="card" method="get" action="/accounts/new">
+    <div class="rows">
+      {% for name in modules %}
+      <label class="row row-center choice">
+        <input type="radio" name="module" value="{{ name }}"{% if loop.first %} checked{% endif %}>
+        <span class="choice-text"><code>{{ name }}</code></span>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="card-body"><div class="actions"><button class="btn" type="submit">{{ _("Continue") }}</button></div></div>
+  </form>
+  {% else %}
+  <div class="alert alert-info" role="status">
+    <p>{{ _("No woob module is installed yet. Installing modules from the interface arrives in a later version.") }}</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -41,7 +41,7 @@ WORKDIR /src
 # itself is not installed as a package: no build backend runs in the image.
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project \
- && /opt/venv/bin/python -c "import woob, fastapi, sqlalchemy, alembic, uvicorn"
+ && /opt/venv/bin/python -c "import woob, fastapi, sqlalchemy, alembic, uvicorn, jinja2, argon2, pyotp, segno"
 
 # Application code, byte-compiled ahead of time: at runtime the filesystem is
 # read-only and PYTHONDONTWRITEBYTECODE=1.

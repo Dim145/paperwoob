@@ -100,6 +100,11 @@ class Vault:
         master = self._keys[kid]
         return AESGCM(_hkdf(master.reveal(), b"paperwoob/purpose/" + purpose.value.encode()))
 
+    def derive_key(self, label: str) -> bytes:
+        """A 32-byte key for a non-encryption use (CSRF tokens...), derived
+        from the current master key. It changes when the master key rotates."""
+        return _hkdf(self._keys[self._current].reveal(), b"paperwoob/derived/" + label.encode())
+
     # ------------------------------------------------------------------ bytes
 
     def encrypt(self, purpose: Purpose, location: Location, plaintext: bytes) -> bytes:

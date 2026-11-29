@@ -95,6 +95,10 @@ class User(TimestampMixin, Base):
     recovery_codes_hash: Mapped[list[str] | None]
     failed_attempts: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None]
+    #: Last accepted TOTP time step: a code is never accepted twice (replay).
+    totp_last_step: Mapped[int | None]
+    password_changed_at: Mapped[datetime | None]
+    last_login_at: Mapped[datetime | None]
 
 
 class WebSession(Base):

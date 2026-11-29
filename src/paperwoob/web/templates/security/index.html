@@ -1,0 +1,107 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Security") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1 class="t-title">{{ _("Security") }}</h1>
+  <p class="t-summary">
+    {% if proxy %}{{ _("Access is protected by your reverse proxy.") }}
+    {% elif user.totp_enabled %}{{ _("Access is protected by a password and two-factor authentication.") }}
+    {% else %}{{ _("Access is protected by a password only.") }}{% endif %}
+    {% if warnings %}{{ ngettext("{count} point needs your attention.", "{count} points need your attention.", warnings|length) }}{% endif %}
+  </p>
+</div>
+{{ m.flash(message, messages) }}
+
+{% if not isolation.abi %}
+<section class="notice" aria-labelledby="isolation-title">
+  <div class="notice-body">
+    <h2 class="t-section" id="isolation-title">{{ _("Limited module isolation") }}</h2>
+    <p>{% if isolation.linux %}{{ _("This kernel does not provide Landlock. Each module runs in a separate process, but it could read the files the container can read. Provide the master key through an environment variable rather than a file.") }}{% else %}{{ _("Landlock needs Linux: modules are isolated as processes only.") }}{% endif %}</p>
+  </div>
+</section>
+{% endif %}
+{% for warning in warnings %}
+<div class="alert alert-attention" role="status"><p>{{ warning }}</p></div>
+{% endfor %}
+
+<div class="columns columns-wide-side">
+  <div class="stack">
+    <section class="section" aria-labelledby="access-title">
+      <h2 class="t-section" id="access-title">{{ _("Access to the interface") }}</h2>
+      <div class="card"><div class="rows">
+        {% if not proxy %}
+        <div class="row row-center">
+          <div class="row-main">
+            <span class="t-strong">{{ _("Password") }}</span>
+            <span class="t-small t-muted">{% if user.password_changed_at %}{{ _("Changed on {date}.", date=t.day(user.password_changed_at)) }}{% endif %}</span>
+          </div>
+          <a class="btn btn-secondary" href="/security/password">{{ _("Change") }}</a>
+        </div>
+        <div class="row row-center">
+          <div class="row-main">
+            <span class="row-line"><span class="t-strong">{{ _("Two-factor authentication (TOTP)") }}</span>{% if user.totp_enabled %}{{ m.badge("Enabled", "success") }}{% else %}{{ m.badge("Disabled", "attention") }}{% endif %}</span>
+            <span class="t-small t-muted">{% if user.totp_enabled %}{{ ngettext("{count} recovery code left.", "{count} recovery codes left.", recovery_left) }}{% else %}{{ _("Strongly recommended.") }}{% endif %}</span>
+          </div>
+          {% if user.totp_enabled %}
+          <form method="post" action="/security/recovery-codes">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("New recovery codes") }}</button></form>
+          {% if not require_totp %}<form method="post" action="/security/totp/disable">{{ m.csrf() }}<button class="btn btn-quiet btn-small" type="submit">{{ _("Disable") }}</button></form>{% endif %}
+          {% else %}
+          <a class="btn" href="/security/totp">{{ _("Enable") }}</a>
+          {% endif %}
+        </div>
+        {% endif %}
+        <div class="row row-center">
+          <div class="row-main">
+            <span class="t-strong">{{ _("Authentication mode") }}</span>
+            <span class="t-small t-muted">{% if proxy %}{{ _("Reverse proxy, trusted from: {list}.", list=trusted_proxies|join(", ")) }}{% elif trusted_proxies %}{{ _("Local. Trusted reverse proxies: {list}.", list=trusted_proxies|join(", ")) }}{% else %}{{ _("Local. No trusted reverse proxy is declared.") }}{% endif %}</span>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <section class="section" aria-labelledby="sessions-title">
+      <h2 class="t-section" id="sessions-title">{{ _("Active sessions") }}</h2>
+      <div class="card"><div class="rows">
+        {% for s in sessions %}
+        <div class="row row-center">
+          <div class="row-main">
+            <span class="row-line">{% set agent = browser_summary(s.user_agent) %}<span class="t-strong">{% if agent %}{{ _("{browser} on {system}", browser=agent[0], system=agent[1]) }}{% else %}{{ _("Unknown browser") }}{% endif %}</span>{% if s.id_hash == current_session %}{{ m.badge("This session", "info") }}{% endif %}</span>
+            <span class="t-small t-muted">{{ s.ip or "?" }}, {{ _("active {when}", when=t.relative(s.last_seen_at, now)) }}</span>
+          </div>
+          <form method="post" action="/security/sessions/revoke">{{ m.csrf() }}<input type="hidden" name="session" value="{{ s.id_hash }}"><button class="btn btn-secondary btn-small" type="submit">{{ _("Revoke") }}</button></form>
+        </div>
+        {% else %}
+        <p class="card-empty">{{ _("No session.") }}</p>
+        {% endfor %}
+      </div></div>
+    </section>
+
+    <section class="section" aria-labelledby="tokens-title">
+      <div class="section-intro">
+        <h2 class="t-section" id="tokens-title">{{ _("API tokens") }}</h2>
+        <p class="t-small t-muted">{{ _("Used by external tools to start a synchronisation.") }}</p>
+      </div>
+      <div class="card card-empty"><p>{{ _("The API and its tokens arrive in a later version.") }}</p></div>
+    </section>
+  </div>
+
+  <section class="section" aria-labelledby="audit-title">
+    <h2 class="t-section" id="audit-title">{{ _("Audit log") }}</h2>
+    <div class="card"><div class="rows">
+      {% for e in events %}
+      <div class="row">
+        <div class="row-main">
+          <span class="t-small t-muted">{{ t.relative(e.created_at, now) }}</span>
+          <span class="t-strong">{{ _(audit_events.get(e.event, e.event)) }}</span>
+          <span class="t-small t-muted">{{ e.target or "" }}{% if e.actor %} · {{ e.actor }}{% endif %}{% if e.ip %} · {{ e.ip }}{% endif %}</span>
+        </div>
+      </div>
+      {% else %}
+      <p class="card-empty">{{ _("No event.") }}</p>
+      {% endfor %}
+      <div class="row"><a class="t-small" href="/security/audit">{{ _("See the whole log") }}</a></div>
+    </div></div>
+  </section>
+</div>
+{% endblock %}

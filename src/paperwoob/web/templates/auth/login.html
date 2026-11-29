@@ -1,0 +1,24 @@
+{% extends "standalone.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Log in") }}{% endblock %}
+{% block content %}
+<h1 class="t-title">{{ _("Log in") }}</h1>
+{% if proxy %}
+<p class="t-summary">{{ _("Authentication is handled by your reverse proxy. Open paperwoob through it.") }}</p>
+{% else %}
+{% if error %}<div class="alert alert-error" role="alert"><p>{{ error }}</p></div>{% endif %}
+<form class="form" method="post" action="/login">
+  {{ m.csrf() }}
+  <input type="hidden" name="next" value="{{ next }}">
+  <div class="field">
+    <label for="f-username">{{ _("User name") }}</label>
+    <input type="text" id="f-username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+  </div>
+  <div class="field">
+    <label for="f-password">{{ _("Password") }}</label>
+    <input type="password" id="f-password" name="password" autocomplete="current-password" required>
+  </div>
+  <div class="actions"><button class="btn" type="submit">{{ _("Log in") }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

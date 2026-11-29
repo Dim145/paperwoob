@@ -1,0 +1,7 @@
+{% extends "standalone.html" %}
+{% block title %}{{ status }}{% endblock %}
+{% block content %}
+<h1 class="t-title">{{ _("Something went wrong") }}</h1>
+<p class="t-summary">{{ _(message) }}</p>
+<p><a href="/">{{ _("Back to the dashboard") }}</a></p>
+{% endblock %}

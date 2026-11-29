@@ -1,0 +1,56 @@
+{# Shared components of the Figma library ("Bibliothèque paperwoob"). #}
+
+{% macro csrf() %}<input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">{% endmacro %}
+
+{% macro badge(label, tone) %}<span class="badge badge-{{ tone }}">{{ _(label) }}</span>{% endmacro %}
+
+{% macro account_badge(status) %}{% set info = account_status(status) %}{{ badge(info[0], info[1]) }}{% endmacro %}
+
+{% macro document_badge(status) %}{% set info = document_status(status) %}{{ badge(info[0], info[1]) }}{% endmacro %}
+
+{% macro run_badge(status) %}{% set info = run_status(status) %}{{ badge(info[0], info[1]) }}{% endmacro %}
+
+{% macro icon_check(size=14) %}<svg width="{{ size }}" height="{{ size }}" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endmacro %}
+
+{% macro icon_back() %}<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endmacro %}
+
+{% macro back(href, label) %}<a class="back-link" href="{{ href }}">{{ icon_back() }}{{ _(label) }}</a>{% endmacro %}
+
+{% macro field_text(name, label, value="", type="text", help="", error="", required=false, autocomplete="", attrs={}) %}
+<div class="field">
+  <label for="f-{{ name }}">{{ label }}</label>
+  {% if help %}<p class="field-help" id="f-{{ name }}-help">{{ help }}</p>{% endif %}
+  <input type="{{ type }}" id="f-{{ name }}" name="{{ name }}" value="{{ value }}"
+    {%- if required %} required{% endif %}
+    {%- if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}
+    {%- if help %} aria-describedby="f-{{ name }}-help"{% endif %}
+    {%- if error %} aria-invalid="true" aria-errormessage="f-{{ name }}-error"{% endif %}
+    {%- for key, val in attrs.items() %} {{ key }}="{{ val }}"{% endfor %}>
+  {% if error %}<p class="field-error" id="f-{{ name }}-error">{{ error }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro errors_box(errors) %}
+{% if errors %}
+<div class="alert alert-error" role="alert">
+  {% if errors|length == 1 %}<p>{{ errors[0] }}</p>{% else %}<ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro flash(message, messages) %}
+{% if message and message in messages %}
+<div class="alert alert-success" role="status"><p>{{ _(messages[message]) }}</p></div>
+{% endif %}
+{% endmacro %}
+
+{% macro doc_type_chips(name, selected, types, disabled=false) %}
+<div class="chips">
+  {% for key in types %}
+  <label class="chip">
+    <input type="checkbox" name="{{ name }}" value="{{ key }}"{% if key in selected %} checked{% endif %}{% if disabled %} disabled{% endif %}>
+    <span>{{ icon_check() }}{{ _(document_type(key)) }}</span>
+  </label>
+  {% endfor %}
+</div>
+{% endmacro %}

@@ -1,0 +1,45 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Accounts") }}{% endblock %}
+{% block content %}
+<div class="title-row">
+  <h1 class="t-title">{{ _("Accounts") }}</h1>
+  <span class="spacer"></span>
+  <a class="btn" href="/accounts/new">{{ _("Add an account") }}</a>
+</div>
+{{ m.flash(message, messages) }}
+{% if accounts %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="{{ _('Accounts') }}">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Account") }}</th>
+        <th scope="col">{{ _("Module") }}</th>
+        <th scope="col">{{ _("Last collection") }}</th>
+        <th scope="col">{{ _("Documents") }}</th>
+        <th scope="col">{{ _("Status") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for account in accounts %}
+      {% set info = summaries[account.id] %}
+      <tr>
+        <th scope="row">
+          <span class="cell-title">
+            <a href="/accounts/{{ account.id }}">{{ account.name }}</a>
+            <span class="t-small t-muted">{{ ngettext("{count} subscription", "{count} subscriptions", info.subs|length) }}</span>
+          </span>
+        </th>
+        <td data-label="{{ _('Module') }}"><code>{{ account.module }}</code></td>
+        <td data-label="{{ _('Last collection') }}" class="nowrap">{{ t.moment(account.last_run_at) }}</td>
+        <td data-label="{{ _('Documents') }}" class="num">{{ info.imported }}</td>
+        <td data-label="{{ _('Status') }}">{{ m.account_badge(account.status) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="card card-empty"><p>{{ _("No account yet.") }} <a href="/accounts/new">{{ _("Add your first account") }}</a></p></div>
+{% endif %}
+{% endblock %}

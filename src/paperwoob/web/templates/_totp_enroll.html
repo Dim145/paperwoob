@@ -1,0 +1,26 @@
+{# TOTP enrolment form, shared by the setup wizard and the security page. #}
+{% import "macros.html" as m with context %}
+{% if error %}<div class="alert alert-error" role="alert"><p>{{ error }}</p></div>{% endif %}
+<div class="columns columns-narrow">
+  <form class="form" method="post" action="{{ action }}">
+    {{ m.csrf() }}
+    <input type="hidden" name="enrollment" value="{{ enrollment_key }}">
+    <ol class="form">
+      <li>{{ _("Scan this code with an authenticator app (Aegis, FreeOTP, 2FAS, Bitwarden...).") }}</li>
+      <li>{{ _("Enter the 6-digit code it shows.") }}</li>
+    </ol>
+    <div class="field">
+      <label for="f-code">{{ _("Verification code") }}</label>
+      <input class="code-input" type="text" id="f-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" required>
+    </div>
+    <div class="actions">
+      <button class="btn" type="submit">{{ _("Enable two-factor authentication") }}</button>
+      {% if skip_href is defined and skip_href %}<a class="btn btn-quiet" href="{{ skip_href }}">{{ _("Skip for now") }}</a>{% endif %}
+    </div>
+  </form>
+  <div class="card"><div class="card-body">
+    <img class="qr" src="{{ enrollment.qr }}" alt="{{ _('QR code to scan with your authenticator app') }}" width="200" height="200">
+    <p class="t-small t-muted">{{ _("Or enter this key by hand:") }}</p>
+    <p class="secret-text">{{ enrollment.secret }}</p>
+  </div></div>
+</div>

@@ -1,0 +1,7 @@
+<div class="alert alert-attention" role="status">
+  <p class="t-strong">{{ _("Save these recovery codes now") }}</p>
+  <p>{{ _("Each one replaces a verification code once, if you lose your phone. They will not be shown again.") }}</p>
+</div>
+<ul class="codes" aria-label="{{ _('Recovery codes') }}">
+  {% for code in codes %}<li>{{ code }}</li>{% endfor %}
+</ul>
