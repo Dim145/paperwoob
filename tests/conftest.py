@@ -52,3 +52,26 @@ def engine(settings: Settings) -> Iterator[Engine]:
 def _clean_registry() -> Iterator[None]:
     yield
     registry.unregister(*registry.snapshot())
+
+
+# --------------------------------------------------------------------------- J1: workers
+
+FAKE_MODULES = Path(__file__).resolve().parent / "woob_modules"
+
+
+@pytest.fixture
+def fake_modules() -> Path:
+    return FAKE_MODULES
+
+
+@pytest.fixture
+def unsigned_settings(base_env: dict[str, str]) -> Settings:
+    """Settings allowing the local (unsigned) fake module directory."""
+    return load_settings({**base_env, "PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES": "true"})
+
+
+@pytest.fixture
+def fake_login() -> str:
+    import secrets
+
+    return "user" + secrets.token_hex(4)

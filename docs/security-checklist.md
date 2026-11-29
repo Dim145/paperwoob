@@ -5,29 +5,29 @@ requirement (ES-62). It is reviewed before each minor release and its result is
 copied into the release notes. Status values: **done**, **partial** (what is
 missing is stated), **planned** (milestone).
 
-Last review: milestone J0, 2026-11-29.
+Last review: milestone J1, 2026-11-29.
 
 ## Secrets and encryption
 
 | Id | Requirement | Status | Evidence / notes |
 |---|---|---|---|
-| ES-01 | AES-256-GCM, HKDF sub-keys per purpose, AAD binding, key id | planned (J1) | Columns `*_enc` exist in the schema |
-| ES-02 | Master key never in `/data`, never logged, never sent to workers; `rotate-key` | partial | Key read from env/file only, masked in logs (`tests/test_logging.py`), scrubbed from `os.environ`; `rotate-key` in J1 |
-| ES-03 | Decrypt at use time; workers get only their account's secrets via stdin | planned (J1) | |
+| ES-01 | AES-256-GCM, HKDF sub-keys per purpose, AAD binding, key id | done | `paperwoob.vault` (purposes: credentials, sessions, settings, auth; AAD = purpose + table + column + row); `tests/test_vault.py` |
+| ES-02 | Master key never in `/data`, never logged, never sent to workers; `rotate-key` | done | Workers get an explicit environment without any `PAPERWOOB_*` variable; atomic `rotate-key` (`paperwoob.rotation`, every `_enc` column registered, enforced by a test) |
+| ES-03 | Decrypt at use time; workers get only their account's secrets via stdin | done | `AccountService.params` decrypts per synchronisation; secrets only in the `open` frame on stdin; never on the command line (test) |
 | ES-04 | argon2id, TOTP secret encrypted, hashed recovery codes and API tokens, constant-time comparisons | planned (J3/J5) | Schema stores hashes only |
 | ES-05 | Secrets never sent to the browser nor in URLs | planned (J3) | |
-| ES-06 | Log masking: known secrets, sensitive names, token patterns; no locals in tracebacks | partial | `paperwoob.logging_setup`: registered values, `name=value` (quoted or not), JSON pairs, `Cookie`/`Authorization` headers, URL credentials, API tokens; linear-time patterns; unexpected startup errors go through it. Worker stderr and woob logs in J1 |
+| ES-06 | Log masking: known secrets, sensitive names, token patterns; no locals in tracebacks | done | `paperwoob.logging_setup` (linear-time patterns); worker side masks its parameters and 2FA answers; main side re-masks worker stderr with the account's values and session strings before storing run logs; module tracebacks are masked and bounded |
 | ES-07 | No home-made cryptography | done | Only stdlib `secrets`/`hmac` so far; `cryptography` in J1 |
 
 ## Isolation of woob modules
 
 | Id | Requirement | Status | Evidence / notes |
 |---|---|---|---|
-| ES-10 | Module code only in workers | planned (J1) | |
-| ES-11 | Minimal worker environment, no inherited fds, private 0700 dir | planned (J1) | |
-| ES-12 | Worker resource limits, `RLIMIT_CORE=0` | partial | Main process sets `RLIMIT_CORE=0` (`paperwoob.hardening`); workers in J1 |
+| ES-10 | Module code only in workers | done | Main process only imports woob core (version, exceptions); describe/validate/sync/check all go through `python -m paperwoob.worker` |
+| ES-11 | Minimal worker environment, no inherited fds, private 0700 dir | done | `worker_environment`, `close_fds`, own session/process group, `mkdtemp` 0700 removed at the end (tests) |
+| ES-12 | Worker resource limits, `RLIMIT_CORE=0` | done | Workers: `RLIMIT_CORE=0`, `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_NOFILE`, non-dumpable; wall-clock watchdog kills the process group (tests: timeout, memory) |
 | ES-13 | Main process non-dumpable; Python is PID 1 | done | `prctl(PR_SET_DUMPABLE, 0)` verified in the container: `/proc/1/environ` unreadable from another process of the same UID. Every `python -m paperwoob` command (including the HEALTHCHECK run by `docker exec`) becomes non-dumpable first; the interpreter start-up window is a documented residual risk without Landlock |
-| ES-14 | Landlock when available | planned (J1) | |
+| ES-14 | Landlock when available | done | `paperwoob.sandbox.landlock` (ABI 1–8): read-only system/app/module dir, private dir writable, TCP connect limited to 53/80/443 + proxy ports, signal and abstract-socket scoping; `paperwoob_evil` probes all denied on Linux (test + hardened run) |
 | ES-15 | Documented limits without Landlock | done | `docs/threat-model.md` |
 | ES-16 | Worker network access documented | done | `docs/threat-model.md`, `docs/hardening.md` |
 
@@ -54,12 +54,12 @@ Last review: milestone J0, 2026-11-29.
 | ES-31 | Least-privileged Paperless user, admin-rights warning | planned (J2) | |
 | ES-32 | TLS always verified, private CA support | partial | `PAPERWOOB_CA_BUNDLE` validated; client in J2 |
 | ES-40 | Data minimisation in the database | done | Schema (spec section 9) has no amount nor content columns |
-| ES-41 | Documents only in tmpfs, never in logs | planned (J1/J2) | |
+| ES-41 | Documents only in tmpfs, never in logs | partial | Worker and transit directories in `/tmp`, removed after processing (test); Paperless sink in J2 |
 | ES-42 | Notifications without personal data | planned (J5) | |
 | ES-43 | Retention periods applied | partial | Settings validated (audit ≥ 30 days); purge jobs in J5 |
 | ES-50 | Only required outbound connections, no telemetry | done | No outbound connection exists yet |
-| ES-51 | `HTTP(S)_PROXY`/`NO_PROXY` honoured | planned (J1) | |
-| ES-52 | TLS verification never disabled | done | No code path disables it |
+| ES-51 | `HTTP(S)_PROXY`/`NO_PROXY` honoured | done | Passed to workers (woob reads them) and their ports added to the Landlock allow-list |
+| ES-52 | TLS verification never disabled | done | No code path disables it; woob's `_ssl_verify` option is refused |
 | ES-53 | Unprivileged port; HTTPS + TOTP behind a reverse proxy | partial | Port ≥ 1024 enforced; documentation in `docs/hardening.md` |
 
 ## Security process
@@ -76,13 +76,13 @@ Last review: milestone J0, 2026-11-29.
 |---|---|---|---|
 | CT-01 | Multi-stage, no shell/package manager/compiler, base pinned by digest | done | `Dockerfile`, `scripts/check-image.sh`, ADR 0001 |
 | CT-02 | `gpgv` present for signature checks | done | Checked by `scripts/check-image.sh`; startup logs an error if missing |
-| CT-03 | Python commands only (`serve`, `healthcheck`, `generate-key`, `rotate-key`), `HEALTHCHECK` | partial | `rotate-key` in J1 |
+| CT-03 | Python commands only (`serve`, `healthcheck`, `generate-key`, `rotate-key`), `HEALTHCHECK` | done | All present; `healthcheck` keeps a fast path without application imports (test) |
 | CT-04 | Fixed non-root UID 65532, any `user:` works, no `chown`, clear error if `/data` is not writable | done | Hardened run checks the error message |
 | CT-05 | Read-only root filesystem; `HOME`/XDG on tmpfs; enforced in CI | done | `docker diff` is empty in the hardened run |
 | CT-06 | `cap_drop: [ALL]`, unprivileged port, no setuid/setgid | done | Hardened run and image checks |
 | CT-07 | `no-new-privileges`, default seccomp/AppArmor | done | Reference Compose file, hardened run |
 | CT-08 | No Docker socket, host network, devices or host PID | done | Reference Compose file and `docs/hardening.md` |
 | CT-09 | Memory and PID limits recommended | done | Reference Compose file |
-| CT-10 | Python is PID 1, graceful `SIGTERM`, reaps children | partial | Graceful stop verified (exit 0); child reaping with the workers (J1) |
+| CT-10 | Python is PID 1, graceful `SIGTERM`, reaps children | done | Graceful stop verified; workers terminated on shutdown; orphan reaper (zombies via `/proc`, never stealing tracked workers) when PID 1 (tests) |
 | CT-11 | OCI labels, immutable version tags, digest pinning recommended | partial | Labels set; tags and release workflow in J6 |
 | CT-12 | Image size measured and published | partial | ~323 MiB uncompressed at J0 (CHANGELOG); published with releases in J6 |

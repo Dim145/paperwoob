@@ -27,8 +27,10 @@ def test_healthz_ok(client: TestClient) -> None:
 def test_healthz_reports_unavailable_database(settings: Settings, tmp_path: Path) -> None:
     broken = tmp_path / "not-a-db"
     broken.write_bytes(b"this is not sqlite" * 100)
-    app = create_app(settings, create_db_engine(broken))
+    broken_engine = create_db_engine(broken)
+    app = create_app(settings, broken_engine)
     response = TestClient(app, base_url="http://localhost").get("/healthz")
+    broken_engine.dispose()
     assert response.status_code == 503
     assert response.text == "unavailable"
 

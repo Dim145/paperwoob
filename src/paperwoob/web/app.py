@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
@@ -12,12 +14,23 @@ from sqlalchemy.exc import SQLAlchemyError
 from paperwoob import __version__
 from paperwoob.config import Settings
 from paperwoob.web.middleware import HostCheckMiddleware, SecurityHeadersMiddleware
+from paperwoob.worker.client import registry as worker_registry
 
 logger = logging.getLogger(__name__)
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    yield
+    # CT-10: on SIGTERM, stop the workers before the process exits.
+    stopped = worker_registry.terminate_all()
+    if stopped:
+        logger.info("stopped %d running worker(s)", stopped)
+
+
 def create_app(settings: Settings, engine: Engine) -> FastAPI:
     app = FastAPI(
+        lifespan=lifespan,
         title="paperwoob",
         version=__version__,
         # No public schema or interactive docs: less surface, nothing to leak.

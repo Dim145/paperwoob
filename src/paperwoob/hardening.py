@@ -27,7 +27,7 @@ class HardeningReport:
     core_dumps_disabled: bool
 
 
-def _is_linux() -> bool:
+def is_linux() -> bool:
     # A function (not an inline ``sys.platform`` test) so that type checkers do
     # not consider one of the branches unreachable on the developer's platform.
     return sys.platform.startswith("linux")
@@ -49,7 +49,7 @@ def make_non_dumpable() -> bool:
     ptrace it nor read ``/proc/<pid>/environ`` or ``/proc/<pid>/mem``.
     Returns ``False`` on non-Linux platforms (development only).
     """
-    if not _is_linux():
+    if not is_linux():
         return False
     _prctl(_PR_SET_DUMPABLE, 0)
     if _prctl(_PR_GET_DUMPABLE) != 0:
@@ -80,6 +80,6 @@ def harden_process() -> HardeningReport:
         non_dumpable=make_non_dumpable(),
         core_dumps_disabled=disable_core_dumps(),
     )
-    if _is_linux() and not report.core_dumps_disabled:
+    if is_linux() and not report.core_dumps_disabled:
         raise OSError("could not disable core dumps (RLIMIT_CORE)")
     return report

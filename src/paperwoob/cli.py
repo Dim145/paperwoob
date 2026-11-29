@@ -74,6 +74,12 @@ def _cmd_version(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_admin(args: argparse.Namespace) -> int:
+    from paperwoob.cli_commands import run  # noqa: PLC0415 - lazy import
+
+    return run(args)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="paperwoob",
@@ -93,10 +99,19 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("version", help="print paperwoob, woob and Python versions").set_defaults(
         func=_cmd_version
     )
+    from paperwoob.cli_commands import register  # noqa: PLC0415 - lazy import
+
+    register(commands)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments == ["healthcheck"]:
+        # Fast path: probed every 30 s, must not import the whole application.
+        return _cmd_healthcheck(argparse.Namespace())
+    args = build_parser().parse_args(arguments)
+    if args.func.__module__ == "paperwoob.cli_commands":
+        return _run_admin(args)
     result: int = args.func(args)
     return result

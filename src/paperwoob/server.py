@@ -3,19 +3,29 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import sys
 
 import uvicorn
 
 from paperwoob import __version__
-from paperwoob.config import ConfigError, Settings, load_settings, scrub_secret_environment
+from paperwoob.config import (
+    ConfigError,
+    SandboxMode,
+    Settings,
+    load_settings,
+    scrub_secret_environment,
+)
 from paperwoob.db.engine import create_db_engine
 from paperwoob.db.migrate import MigrationError, upgrade_to_head
-from paperwoob.hardening import harden_process
+from paperwoob.hardening import harden_process, is_linux
 from paperwoob.logging_setup import configure_logging, registry
+from paperwoob.reaper import OrphanReaper
+from paperwoob.sandbox.landlock import abi_version
 from paperwoob.storage import StorageError, prepare_data_dir
 from paperwoob.web.app import create_app
+from paperwoob.worker.client import registry as worker_registry
 
 logger = logging.getLogger("paperwoob")
 
@@ -97,7 +107,37 @@ def serve() -> int:
     if shutil.which("gpgv") is None and shutil.which("gpgv2") is None:
         logger.error("gpgv not found: woob module signatures cannot be verified")
 
-    # 5. Serve. uvicorn handles SIGTERM/SIGINT for a graceful shutdown (CT-10).
-    server = uvicorn.Server(_uvicorn_config(settings))
-    server.run()
+    # 5. Worker isolation level (ES-14, shown in the interface by EF-66).
+    _report_isolation(settings)
+
+    # 6. Serve. uvicorn handles SIGTERM/SIGINT for a graceful shutdown (CT-10).
+    reaper = OrphanReaper(worker_registry.pids) if os.getpid() == 1 and is_linux() else None
+    if reaper is not None:
+        reaper.start()
+    try:
+        server = uvicorn.Server(_uvicorn_config(settings))
+        server.run()
+    finally:
+        worker_registry.terminate_all()
+        if reaper is not None:
+            reaper.stop()
     return 0
+
+
+def _report_isolation(settings: Settings) -> None:
+    abi = abi_version()
+    mode = settings.worker_sandbox
+    if mode is SandboxMode.OFF:
+        logger.warning("worker sandbox disabled (PAPERWOOB_WORKER_SANDBOX=off): not recommended")
+    elif abi:
+        logger.info("worker isolation: Landlock ABI %d", abi)
+    elif mode is SandboxMode.REQUIRED:
+        logger.error(
+            "Landlock is unavailable on this kernel and PAPERWOOB_WORKER_SANDBOX=required: "
+            "synchronisations will refuse to run"
+        )
+    else:
+        logger.warning(
+            "Landlock is unavailable: workers are isolated as processes only. "
+            "Provide the master key through the environment, not a file (see docs/hardening.md)"
+        )

@@ -60,13 +60,82 @@ first, then extract with the `data` filter (Python 3.12+) into a staging
 directory, compute the integrity manifest (WM-26) and only then move it into
 place.
 
+## Loading modules without repositories (J1) — verified
+
+`WoobBase(modules_path=dir)` imports modules as `woob_modules.<name>` from one
+directory, with no configuration file, repository or network access. Installed
+modules live in `<datadir>/modules/<woob version>/woob_modules`
+(`Repositories.MODULES_DIR`, `MODULES_SUBDIR`). `ModulesLoader.check_version`
+reads an optional `requirements.txt` next to the module. paperwoob gives each
+worker exactly one modules directory, which is the only module code Landlock
+lets it read.
+
+## Backends, storage and sessions (WM-51) — verified
+
+`build_backend(module, params, storage, name)` instantiates the module class
+(module code runs in the constructor: workers only). Persistent state goes
+through `BackendStorage` → an `IStorage` (`load/save/set/delete/get` with
+`('backends', name, ...)` paths, `YamlConfig` semantics). `Module.deinit()`
+dumps the browser state into it (`browser_state`). paperwoob injects an
+in-memory storage, returns it to the main process at the end of the session
+and stores it encrypted.
+
+## Core-level options (WM-32) — verified, restricted
+
+`Module.__init__` keeps parameters starting with `_` as "private config":
+`_proxy`, `_proxy_ssl` (per-backend proxy), `_proxy_headers`, **`_ssl_verify`
+(can disable TLS verification)**, `_debug_dir` (dumps HTTP responses to any
+path) and `_highlight_el`. paperwoob only accepts `_proxy` and `_proxy_ssl`;
+the others are refused (ES-52, WM-60).
+
+## Parameters (WM-30, WM-31) — verified
+
+`woob.tools.value`: `Value` (with `choices`, `regexp` anchored automatically,
+`masked`, `transient`, `required` defaulting to "no default"),
+`ValueBackendPassword` (masked, empty allowed), `ValueBool` (internally a
+`y`/`n` choice: must be detected before generic choices), `ValueInt`,
+`ValueFloat`, `ValueDate`, `ValueTransient`. Validation runs inside a worker
+(`BackendConfig.load` → `Module.ConfigError.bad_fields`), so module-provided
+regular expressions never run in the main process.
+
+## Interactive mode and 2FA (WM-50, EF-51) — verified
+
+`TwoFactorBrowser` is interactive when the `request_information` value is not
+`None` (woob's console sets it to `{}`). Interactive modules raise
+`BrowserQuestion(*fields)` (answers are set with `config[field.id].set()`) or
+`DecoupledValidation`/`AppValidation(message)` (then `config['resume']` is set
+to `True`), and the operation is retried. Non-interactive runs get
+`NeedInteractiveFor2FA`. `BrowserRedirect` (external login page) is not
+supported and reported as an action needed.
+
+## Exceptions (section 10) — verified
+
+`woob/exceptions.py`: `BrowserIncorrectPassword` (+`BrowserUserBanned`,
+`bad_fields`), `ActionNeeded` (+`BrowserPasswordExpired`,
+`AuthMethodNotImplemented`), `BrowserForbidden`, `NeedInteractive`
+(+`NeedInteractiveFor2FA`, `NeedInteractiveForRedirect`), `CaptchaQuestion`,
+`WrongCaptchaResponse`, `BrowserUnavailable` (+`ScrapingBlocked`,
+`BrowserSSLError`), `BrowserHTTPError`, `ModuleLoadError`. Mapping:
+`paperwoob.providers.woob_errors.classify`.
+
+## PDF conversion (WM-43) — verified
+
+`CapDocument.download_document_pdf` has no converter in woob 3.7: it returns
+`download_document` for PDFs and raises `NotImplementedError` otherwise,
+unless a module overrides it. No external tool is needed or embedded; when no
+conversion exists, the original format is kept (EF-43 decides in J2).
+
+## Landlock under Docker (ES-14) — verified
+
+Docker's default seccomp profile allows the three Landlock syscalls: with
+`cap_drop: [ALL]`, `no-new-privileges` and `read_only`, a worker in the
+paperwoob image gets Landlock ABI 8 on a 7.0 kernel (Docker Desktop). The
+syscall numbers (444–446) are the same on amd64 and arm64.
+
 ## Still to verify
 
 | Item | Milestone |
 |---|---|
 | How the index exposes modules requiring a newer core (WM-02) | J4 |
 | Repository priority semantics when a module exists in several repositories (WM-14) | J4 |
-| Core-level backend options such as a per-backend proxy (WM-32) | J1/J4 |
-| Exception classes: `BrowserIncorrectPassword`, `ActionNeeded`, `BrowserPasswordExpired`, `NeedInteractiveFor2FA`, `BrowserUnavailable`, question types (section 10) | J1 |
-| Whether `download_document_pdf` needs an external HTML renderer (WM-43) | J1 |
-| Landlock availability under Docker's default seccomp profile (ES-14) | J1 |
+| Landlock on the maintainer's NAS kernels (Synology often lacks it) | after J2 |

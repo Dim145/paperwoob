@@ -120,5 +120,35 @@ exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$cid")"
 (( elapsed < 25 )) || fail "graceful stop took ${elapsed}s"
 pass "graceful stop on SIGTERM (${elapsed}s, exit 0)"
 
+# --- J1: command-line synchronisation of the fake module, in the hardened
+# container (read-only, no capability, non-root), with workers confined.
+cp -R "$root/tests/woob_modules" "$work/modules"
+run_cli() {
+  docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --user 65532:65532 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+    -v "$work/data:/data" -v "$work/modules:/modules:ro" \
+    -e PAPERWOOB_SECRET_KEY="$key" -e PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES=true \
+    "$image" "$@"
+}
+login="ci${RANDOM}x"
+printf 'pw-%s\n' "$login" | run_cli account add Phone --module paperwoob_fake --modules-dir /modules \
+  --param "login=$login" --param documents=2 >/dev/null
+first="$(run_cli sync Phone --output /data/export --modules-dir /modules --non-interactive)"
+while IFS= read -r line; do echo "     $line"; done <<<"$first"
+grep -q "imported=2" <<<"$first" || fail "first synchronisation did not import the 2 documents"
+if grep -q "Landlock ABI 0" <<<"$first"; then
+  echo "note: Landlock unavailable on this kernel, workers isolated as processes only"
+else
+  grep -q "filesystem=True, network=True" <<<"$first" || fail "workers were not confined"
+fi
+second="$(run_cli sync Phone --output /data/export --modules-dir /modules --non-interactive)"
+grep -q "imported=0" <<<"$second" || fail "second synchronisation imported documents again"
+pass "CLI synchronisation of the fake module (2 documents, then nothing new)"
+secret_hits="$(docker run --rm --user 0 --entrypoint /opt/venv/bin/python -v "$work/data:/d:ro" "$image" -c \
+  "import sys; print(sum(open(sys.argv[1], 'rb').read().count(s.encode()) for s in sys.argv[2:]))" \
+  /d/paperwoob.db "pw-$login" "$login")"
+[[ "$secret_hits" == "0" ]] || fail "credentials found in clear in the database"
+pass "credentials are encrypted in the database"
+
 status=0
 echo "hardened run: all checks passed"

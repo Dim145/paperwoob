@@ -6,6 +6,35 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — milestone J1 (vault, isolated workers, CLI synchronisation)
+
+- Vault: AES-256-GCM with HKDF sub-keys per purpose, ciphertexts bound to
+  their table/column/row, versioned key identifier (ES-01 to ES-03);
+  `rotate-key` re-encrypts everything in one transaction (CT-03).
+- Isolated workers (`python -m paperwoob.worker`): length-prefixed JSON over
+  stdin/stdout, secrets only on stdin, explicit minimal environment, private
+  0700 directory, resource limits, non-dumpable, wall-clock watchdog, and
+  Landlock self-confinement (filesystem, TCP ports 53/80/443 + proxies,
+  signal and abstract-socket scoping) when the kernel allows it (ES-10 to
+  ES-14). Replies are validated as untrusted input; downloaded files are
+  copied without following symlinks and hashed by the main process.
+- `WoobProvider` (spec 3.3): module description (all woob value types,
+  essential/advanced groups), server-side validation by the module's rules,
+  subscriptions, documents (type filters, invoice metadata kept transient),
+  downloads with PDF preference, interactive 2FA (codes and app validation),
+  session storage returned and stored encrypted (WM-51), error classification
+  (section 10). woob core options are restricted to `_proxy`/`_proxy_ssl`.
+- Fake modules `paperwoob_fake` (all scenarios of spec 12.1) and
+  `paperwoob_evil` (sandbox escape probes, all denied under Landlock).
+- Synchronisation engine (EF-32 to EF-37): per-account lock, run records with
+  masked logs, deduplication, initial import modes, dry run, document statuses,
+  account statuses after errors; local-directory sink.
+- CLI: `module describe`, `account add|list|check|remove|forget-session`
+  (secrets prompted, never on the command line), `sync`, `rotate-key`.
+- Orphan reaping and worker shutdown when running as PID 1 (CT-10).
+- New runtime dependency: `cryptography` (vault). Image size: about 345 MiB
+  uncompressed (+7 %).
+
 ### Added — milestone J0 (foundations)
 
 - Repository skeleton, MIT license, contribution and security policies, issue

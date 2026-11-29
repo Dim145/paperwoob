@@ -39,6 +39,23 @@ export PAPERWOOB_DATA_DIR="$PWD/.data" && mkdir -p -m 700 .data
 uv run python -m paperwoob serve
 ```
 
+On macOS, Linux-only tests (Landlock, `prctl`, `RLIMIT_AS`, orphan reaping)
+are skipped; run the suite in a hardened Linux container with:
+
+```bash
+scripts/linux-run.sh                          # full test suite
+scripts/linux-run.sh uv run pytest -k worker  # any command
+```
+
+Try the command-line synchronisation with the fake module:
+
+```bash
+export PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES=true   # local, unsigned modules (dev only)
+uv run python -m paperwoob account add Demo --module paperwoob_fake \
+    --modules-dir tests/woob_modules --param login=demo   # password: pw-demo
+uv run python -m paperwoob sync Demo --output ./export --modules-dir tests/woob_modules
+```
+
 Build and check the image exactly like the CI does:
 
 ```bash

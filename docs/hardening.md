@@ -36,8 +36,11 @@ process in the container holds the environment containing the master key
   every credential.
 - Prefer the environment variable over `PAPERWOOB_SECRET_KEY_FILE` when your
   kernel lacks Landlock (see [threat-model.md](threat-model.md)).
-- Key rotation: `PAPERWOOB_SECRET_KEY=new,old` then the `rotate-key` command
-  *(planned, milestone J1)*.
+- Key rotation:
+  1. set `PAPERWOOB_SECRET_KEY=<new key>,<old key>` and stop the service;
+  2. `docker compose run --rm paperwoob rotate-key` re-encrypts every secret
+     in one transaction (nothing changes if a value cannot be decrypted);
+  3. remove the old key from the variable and start the service again.
 
 ## Exposure
 
@@ -61,9 +64,27 @@ Create a dedicated Paperless user for paperwoob and give it only:
 
 paperwoob warns permanently if its token has administrator rights.
 
-## Egress proxy *(planned)*
+## Worker isolation
 
-Workers need Internet access to reach the websites. To restrict it, route the
-traffic through an allow-list proxy (for example Squid or Tinyproxy) and set
-`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. A complete example will be added
-with the worker milestone.
+Every synchronisation runs woob module code in a separate, short-lived worker
+process that never sees the master key, the database or other accounts. When
+the kernel supports Landlock (Linux 5.13+, enabled in most distributions,
+allowed by Docker's default seccomp profile), the worker also confines itself:
+
+- read-only access to Python, the application and the one module directory it
+  needs; read-write access to its private directory in `/tmp` only;
+- TCP connections only to ports 53, 80 and 443 and to the outbound proxy
+  ports (Landlock ABI 4+);
+- no signals to, nor abstract sockets with, processes outside its sandbox
+  (ABI 6+).
+
+The startup logs state the effective level. `PAPERWOOB_WORKER_SANDBOX=required`
+refuses to run workers without Landlock; `off` is discouraged.
+
+## Egress proxy
+
+Workers need Internet access to reach the websites. To restrict it further,
+route the traffic through an allow-list proxy (for example Squid or
+Tinyproxy) and set `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`: workers inherit
+them and their ports are added to the Landlock allow-list. A complete example
+will be added with the documentation milestone.

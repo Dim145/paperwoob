@@ -48,12 +48,17 @@ uv run bandit -c pyproject.toml -r src
 semgrep scan --config auto --error src tests scripts .github Dockerfile
 docker build -t paperwoob:dev .
 scripts/check-image.sh paperwoob:dev      # CT-01/02/04/06 static checks
-scripts/hardened-run.sh paperwoob:dev     # reference Compose file, J0 deliverable
+scripts/hardened-run.sh paperwoob:dev     # reference Compose file + CLI sync (J0/J1 deliverables)
+scripts/linux-run.sh                      # test suite in a hardened Linux container (macOS dev)
 uv run alembic revision --autogenerate --rev-id NNNN -m "..."   # new migration
 ```
 
 Layout: `src/paperwoob/` (`config.py`, `sensitive.py`, `hardening.py`,
-`logging_setup.py`, `storage.py`, `db/`, `web/`, `server.py`, `cli.py`),
+`logging_setup.py`, `storage.py`, `db/`, `web/`, `server.py`, `cli.py`,
+`cli_commands.py`, `vault.py`, `rotation.py`, `accounts.py`, `audit.py`,
+`module_paths.py`, `reaper.py`, `sandbox/` (limits, Landlock), `worker/`
+(protocol, runtime, client), `providers/` (base, woob), `sync/` (engine,
+sinks)), `tests/woob_modules/` (fake and hostile modules),
 `tests/`, `deploy/compose.yaml` (reference hardened deployment, used by CI),
 `docs/` (threat model, hardening, ADRs, woob notes, security checklist,
 design tokens).
@@ -74,8 +79,8 @@ design tokens).
 | Milestone | Scope | Status |
 |---|---|---|
 | J0 | Skeleton, base image ADR, hardened image, config, master key + `generate-key`, DB + migrations, `/healthz`, base CI | **done** (2026-11-29) |
-| J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | next |
-| J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | |
+| J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
+| J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | next |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
@@ -91,13 +96,23 @@ design tokens).
   mandatory when exposed through a reverse proxy / proxy auth mode.
 - Base image: distroless Python 3.13 on Debian 13 + `gpgv` (ADR 0001).
 
-## Deferred security items (awaiting maintainer validation)
+## Deferred security items
 
-| Item | Deferred to | Justification |
-|---|---|---|
-| CT-03 `rotate-key` command | J1 | Needs the vault; nothing is encrypted before J1 |
-| CT-10 reaping of child processes | J1 | No child process exists before the workers |
-| ES-60 private vulnerability reporting | GitHub repo creation | Repository settings, not code |
+| Item | Deferred to | Justification | Validated |
+|---|---|---|---|
+| CT-03 `rotate-key` command | J1 | Needs the vault | yes — delivered in J1 |
+| CT-10 reaping of child processes | J1 | No child process before the workers | yes — delivered in J1 |
+| ES-60 private vulnerability reporting | GitHub repo creation | Repository settings, not code | yes (2026-11-29) |
+
+## Decisions taken during J1 (to confirm with the maintainer)
+
+- Workers may only open TCP connections to ports 53, 80, 443 and the
+  configured proxy ports (Landlock ABI 4+). Stronger than the spec; a site on
+  an unusual port would need a future setting.
+- woob core options are restricted to `_proxy` and `_proxy_ssl`
+  (`_ssl_verify`, `_debug_dir`… are refused).
+- Each worker loads modules from exactly one directory; local unsigned
+  directories (`--modules-dir`) require `PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES`.
 
 ## Verified woob facts (details in `docs/woob-notes.md`)
 

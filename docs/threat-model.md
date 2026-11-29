@@ -56,6 +56,14 @@ not try to protect against.
   `/proc` entries at all; without Landlock this window is a residual risk.
   Avoid running other commands through `docker exec` on a production
   container.
+- **Workers can only reach TCP ports 53, 80 and 443** (plus the ports of
+  the configured outbound proxies) when the kernel supports Landlock ABI 4 or
+  later: a malicious module cannot talk to Paperless, the web interface or any
+  other internal service on another port. A website served on an unusual port
+  would therefore be unreachable; report it if you meet one.
+- With Landlock ABI 6 or later, workers can neither signal processes outside
+  their sandbox (no killing of the main process) nor use abstract UNIX
+  sockets.
 - **Workers need Internet access** to reach the websites; per-process network
   restrictions are not possible without Linux capabilities. An egress proxy
   with an allow-list is documented in [hardening.md](hardening.md) (ES-16,
