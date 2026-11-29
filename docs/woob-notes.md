@@ -132,6 +132,21 @@ Docker's default seccomp profile allows the three Landlock syscalls: with
 paperwoob image gets Landlock ABI 8 on a 7.0 kernel (Docker Desktop). The
 syscall numbers (444–446) are the same on amd64 and arm64.
 
+## Official modules `bouygues` and `payfit` (after J2) — verified
+
+Downloaded from `https://updates.woob.tech/3/main/<name>.tar.gz` (+ `.sig`) on
+2026-11-29: both signatures verify with `gpgv` against the pinned keyring
+(signing key `F27DB41B7301A41E90CECE2FF1AE6C086B34DC6D`), which also
+cross-checks the pinned keyring SHA-256 against real signed artefacts.
+
+- Both declare `woob ~= 3.2` in their `requirements.txt` (compatible with 3.7).
+- **`bouygues` also requires `python-jose`**, only to read the claims of an
+  OpenID token without verifying it (`jwt.get_unverified_claims`). The image
+  does not ship it yet (decision pending: it pulls `ecdsa`, which has an
+  unfixed timing side-channel advisory, CVE-2024-23342).
+- The tarballs contain `__pycache__/` directories: the installer (J4) must
+  drop them and only keep sources in the integrity manifest.
+
 ## Still to verify
 
 | Item | Milestone |
