@@ -258,7 +258,13 @@ cross-checks the pinned keyring SHA-256 against real signed artefacts.
   sets modes to 0700/0600.
 - The tarball URL is not versioned (`<name>.tar.gz` is always the latest):
   paperwoob refreshes the signed index right before downloading, to record
-  the version installed. The integrity manifest covers **every** file,
+  the version installed. The signature does not cover the version either:
+  woob computes a module version as the newest file time of its tree, in
+  the builder's local time (`Repositories.get_tree_mtime`), and the archives
+  keep those times. paperwoob requires the newest file time of the archive
+  to match the announced version within ±14 h (checked on 2026-11-30 for
+  the 63 document modules of the official index: all match, at UTC+1), so a
+  validly signed but older archive is refused. The integrity manifest covers **every** file,
   `__pycache__` included, because Python can load bytecode without checking
   the source.
 
