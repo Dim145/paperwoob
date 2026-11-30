@@ -35,7 +35,7 @@ from paperwoob.module_paths import (
 )
 from paperwoob.modules.gpg import SignatureError
 from paperwoob.modules.installer import ModuleInstallError
-from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, verified_module_dir
+from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, modules_in_use
 from paperwoob.modules.repository import RepositoryError
 from paperwoob.paperless.client import PaperlessError
 from paperwoob.providers.base import ConfigField, FieldKind, ModuleInfo, ProviderError, Question
@@ -99,6 +99,7 @@ def _extra_dirs(args: argparse.Namespace) -> list[Path]:
     return [Path(p) for p in (getattr(args, "modules_dir", None) or [])]
 
 
+@contextmanager
 def _worker(
     ctx: Context,
     module: str,
@@ -107,26 +108,31 @@ def _worker(
     *,
     secrets: list[str] | None = None,
     handler: InteractionHandler | None = None,
-) -> WorkerSession:
-    try:
-        with Session(ctx.engine) as session:
-            modules_dir = verified_module_dir(
-                ctx.settings, module, _extra_dirs(args), session=session, actor="cli"
+) -> Iterator[WorkerSession]:
+    """A started worker; the modules stay locked against updates meanwhile (WM-25)."""
+    with ExitStack() as stack:
+        try:
+            session = stack.enter_context(Session(ctx.engine))
+            modules_dir = stack.enter_context(
+                modules_in_use(
+                    ctx.settings, module, _extra_dirs(args), session=session, actor="cli"
+                )
             )
-    except (
-        ModuleNotInstalledError,
-        UnsignedModulesRefused,
-        ModuleTamperedError,
-        ModulesBusyError,
-    ) as exc:
-        raise CliError(str(exc)) from exc
-    return WorkerSession(
-        worker_options(ctx.settings),
-        modules_dir=modules_dir,
-        label=label,
-        secrets=secrets or [],
-        interaction_handler=handler,
-    )
+        except (
+            ModuleNotInstalledError,
+            UnsignedModulesRefused,
+            ModuleTamperedError,
+            ModulesBusyError,
+        ) as exc:
+            raise CliError(str(exc)) from exc
+        with WorkerSession(
+            worker_options(ctx.settings),
+            modules_dir=modules_dir,
+            label=label,
+            secrets=secrets or [],
+            interaction_handler=handler,
+        ) as worker:
+            yield worker
 
 
 # --------------------------------------------------------------------------- prompts

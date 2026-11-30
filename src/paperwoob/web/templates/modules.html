@@ -156,27 +156,38 @@
     <thead>
       <tr>
         <th scope="col">{{ _("Module") }}</th>
-        <th scope="col">{{ _("Version") }}</th>
+        <th scope="col">{{ _("Available") }}</th>
+        <th scope="col">{{ _("Installed") }}</th>
+        <th scope="col">{{ _("Accounts") }}</th>
+        <th scope="col">{{ _("Status") }}</th>
         <th scope="col">{{ _("Repository") }}</th>
         <th scope="col" class="col-actions">{{ _("Action") }}</th>
       </tr>
     </thead>
     <tbody>
       {% for offer in catalogue %}
+      {% set row = modules.get(offer.entry.name) %}
+      {% set state = catalogue_status(row) %}
       <tr>
         <th scope="row">
-          <span class="cell-title">
-            <span class="mono">{{ offer.entry.name }}</span>
-            <span class="t-small t-muted">{{ offer.entry.description }}</span>
+          <span class="module-cell">
+            <img class="module-icon" src="/modules/{{ offer.entry.name }}/icon" alt="" width="24" height="24" loading="lazy">
+            <span class="cell-title">
+              <a class="mono" href="/modules/{{ offer.entry.name }}">{{ offer.entry.name }}</a>
+              <span class="t-small t-muted">{{ offer.entry.description }}</span>
+            </span>
           </span>
         </th>
-        <td class="mono t-small nowrap" data-label="{{ _('Version') }}">{{ format_version(offer.entry.version) }}</td>
+        <td class="mono t-small nowrap" data-label="{{ _('Available') }}">{{ format_version(offer.entry.version) }}</td>
+        <td class="mono t-small nowrap" data-label="{{ _('Installed') }}">{{ format_version(row.module.installed_version) if row else "—" }}</td>
+        <td class="num" data-label="{{ _('Accounts') }}">{{ account_counts.get(offer.entry.name, 0) }}</td>
+        <td data-label="{{ _('Status') }}">{% if state %}{{ m.badge(state[0], state[1]) }}{% elif not offer.entry.compatible %}{{ m.badge("Needs a newer image", "neutral") }}{% else %}<span class="t-small t-muted">{{ _("Not installed") }}</span>{% endif %}</td>
         <td class="t-small" data-label="{{ _('Repository') }}">{{ offer.repository.name or offer.repository.url }}</td>
         <td class="col-actions">
-          {% if offer.entry.name in installed_names %}
-          {{ m.badge("Already installed", "success") }}
+          {% if row %}
+          <a class="t-small" href="/modules/{{ offer.entry.name }}">{{ _("Options") }}<span class="visually-hidden"> {{ offer.entry.name }}</span></a>
           {% elif not offer.entry.compatible %}
-          {{ m.badge("Needs another woob", "neutral") }}<span class="visually-hidden"> {{ offer.entry.woob_spec }}</span>
+          <span class="t-small t-muted">{{ _("woob {spec}", spec=offer.entry.woob_spec) }}</span>
           {% else %}
           <form class="inline-form" method="post" action="/modules/{{ offer.entry.name }}/install">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("Install") }}<span class="visually-hidden"> {{ offer.entry.name }}</span></button></form>
           {% endif %}
@@ -194,9 +205,11 @@
     <thead>
       <tr>
         <th scope="col">{{ _("Repository") }}</th>
+        <th scope="col">{{ _("Type") }}</th>
         <th scope="col">{{ _("Keyring (SHA-256)") }}</th>
-        <th scope="col">{{ _("Priority") }}</th>
+        <th scope="col">{{ _("Modules") }}</th>
         <th scope="col">{{ _("Index") }}</th>
+        <th scope="col">{{ _("Priority") }}</th>
         <th scope="col" class="col-actions">{{ _("Action") }}</th>
       </tr>
     </thead>
@@ -209,12 +222,16 @@
             <span class="t-small t-muted">{{ repo.name or "—" }}{% if not repo.enabled %} · {{ _("disabled") }}{% endif %}</span>
           </span>
         </th>
-        <td class="mono t-small" data-label="{{ _('Keyring (SHA-256)') }}">{{ fingerprint_groups(repo.keyring_fingerprint)[:4]|join(" ") }}…</td>
-        <td class="num" data-label="{{ _('Priority') }}">{{ repo.priority }}</td>
+        <td class="t-small" data-label="{{ _('Type') }}">{% if repo.kind.value == "signed" %}{{ _("Signed") }}{% else %}{{ _("Local, unsigned") }}{% endif %}</td>
+        <td class="mono t-small" data-label="{{ _('Keyring (SHA-256)') }}"><span title="{{ repo.keyring_fingerprint or '' }}">{{ fingerprint_groups(repo.keyring_fingerprint)[:4]|join(" ") }}…</span></td>
+        <td class="num" data-label="{{ _('Modules') }}">{{ module_counts.get(repo.id, 0) }}</td>
         <td class="t-small" data-label="{{ _('Index') }}">
           {% if repo.last_error %}<span class="field-error">{{ repo.last_error }}</span>
           {% elif repo.last_index_update %}{{ t.moment(repo.last_index_update) }}{% if repo.obsolete %} · {{ _("no longer updated for this woob") }}{% endif %}
           {% else %}{{ _("never checked") }}{% endif %}
+        </td>
+        <td data-label="{{ _('Priority') }}">
+          <form class="priority-form" method="post" action="/modules/repositories/{{ repo.id }}/priority">{{ m.csrf() }}<label class="visually-hidden" for="prio-{{ repo.id }}">{{ _("Priority of {repository}", repository=repo.url) }}</label><input id="prio-{{ repo.id }}" type="number" name="priority" value="{{ repo.priority }}" min="-100" max="100"><button class="link-button" type="submit">{{ _("Save") }}</button></form>
         </td>
         <td class="col-actions">
           <form class="inline-form" method="post" action="/modules/repositories/{{ repo.id }}/toggle">{{ m.csrf() }}<button class="link-button" type="submit">{{ _("Disable") if repo.enabled else _("Enable") }}<span class="visually-hidden"> {{ repo.url }}</span></button></form>
@@ -231,15 +248,34 @@
 
 <section class="section" aria-labelledby="add-repo-title">
   <h2 class="t-section" id="add-repo-title">{{ _("Add a signed repository") }}</h2>
-  {% if allow_custom %}
+  {% if allow_custom and preview %}
+  <div class="card"><div class="card-body">
+    <form class="form" method="post" action="/modules/repositories">
+      {{ m.csrf() }}
+      <input type="hidden" name="url" value="{{ preview.url }}">
+      <input type="hidden" name="priority" value="{{ preview.priority }}">
+      <input type="hidden" name="fingerprint" value="{{ preview.sha256 }}">
+      <p><span class="mono">{{ preview.url }}</span> {{ _("presents this keyring:") }}</p>
+      <p class="mono fingerprint fingerprint-wide">{% for group in fingerprint_groups(preview.sha256) %}<span>{{ group }}</span> {% endfor %}</p>
+      <p class="t-small t-muted">{{ _("Compare it with the SHA-256 of trusted.gpg published by the maintainers of this repository, through another channel than this address. Once added, any other keyring is refused.") }}</p>
+      <label class="choice">
+        <input type="checkbox" name="confirm" value="on" required>
+        <span class="choice-text"><span>{{ _("I checked this fingerprint and I trust this repository") }}</span></span>
+      </label>
+      <div class="actions">
+        <button class="btn" type="submit">{{ _("Add the repository") }}</button>
+        <a class="btn btn-secondary" href="/modules?tab=repositories">{{ _("Cancel") }}</a>
+      </div>
+    </form>
+  </div></div>
+  {% elif allow_custom %}
   <div class="card"><div class="card-body">
     <form class="form" method="post" action="/modules/repositories">
       {{ m.csrf() }}
       <p class="t-small t-muted">{{ _("Only add a repository you trust: its modules run with access to the websites of your accounts. Its keyring is pinned by its SHA-256 and its index must be signed.") }}</p>
       {{ m.field_text("url", _("Address (https://)"), required=true, autocomplete="off") }}
-      {{ m.field_text("fingerprint", _("SHA-256 of the keyring (trusted.gpg)"), required=true, autocomplete="off") }}
       {{ m.field_text("priority", _("Priority"), value="10", type="number") }}
-      <div class="actions"><button class="btn" type="submit">{{ _("Add the repository") }}</button></div>
+      <div class="actions"><button class="btn" type="submit">{{ _("Check its keyring") }}</button></div>
     </form>
   </div></div>
   {% else %}

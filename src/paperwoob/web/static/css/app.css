@@ -1350,6 +1350,31 @@ details.disclosure > .disclosure-body {
   color: var(--stamp);
   font-weight: 600;
 }
+.fingerprint-wide {
+  max-width: 42ch;
+}
+.module-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.module-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+.priority-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.priority-form input {
+  width: 5.5em;
+  min-height: 32px;
+  padding: 4px 8px;
+}
 .version-new {
   color: var(--stamp);
   font-weight: 600;

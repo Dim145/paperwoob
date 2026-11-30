@@ -73,6 +73,14 @@ def paperless_state(ctx: Ctx) -> str:
     return "error" if settings_store.get_alert(ctx.db, PAPERLESS_ALERT) else "ok"
 
 
+def modules_alert(ctx: Ctx) -> bool:
+    """WM-10, WM-26: an altered module or a refused keyring."""
+    from paperwoob.modules.catalogue import KEYRING_ALERT  # noqa: PLC0415
+    from paperwoob.modules.integrity import TAMPERED_ALERT  # noqa: PLC0415
+
+    return any(settings_store.get_alert(ctx.db, name) for name in (TAMPERED_ALERT, KEYRING_ALERT))
+
+
 def accounts_need_attention(ctx: Ctx) -> int:
     return int(
         ctx.db.scalar(
@@ -97,7 +105,7 @@ def sidebar(ctx: Ctx) -> Sidebar:
             accounts_need_attention(ctx) > 0,
         ),
         ("/history", _("History"), path.startswith(("/history", "/runs")), False),
-        ("/modules", _("woob modules"), path.startswith("/modules"), False),
+        ("/modules", _("woob modules"), path.startswith("/modules"), modules_alert(ctx)),
         ("/settings", _("Settings"), path.startswith("/settings"), False),
         ("/security", _("Security"), path.startswith("/security"), False),
     ]

@@ -246,6 +246,27 @@ setting. The existing `PAPERWOOB_WOOB_UPDATE_POLICY` and
   2026-11-30).
 - Module versions (`YYYYmmddHHMM` stamps) are displayed as
   `YYYY-MM-DD HH:MM`.
+- WM-25: every worker using the installed modules (synchronisations,
+  interface, CLI, parameter reads) holds `.swap.lock` shared for its whole
+  run (`modules_in_use`); swaps take it exclusively and give up after 5 s
+  ("try again when it ends"), so the J5 scheduler retries automatic
+  updates. After a change, enabled accounts in `module_error` or
+  `module_tampered` that store all their secrets are run again
+  (`accounts_to_relaunch`; the J5 scheduler must call it too).
+- WM-26/WM-10 alerts: `alert.woob_modules` (altered modules, cleared when a
+  check passes) and `alert.woob_keyring` (kind = repository URL, cleared by
+  a successful refresh of that repository); shown in the dashboard notice
+  and as a dot on "woob modules".
+- WM-12: no fingerprint typing: the keyring presented by the repository is
+  downloaded, its SHA-256 shown, and pinned only with the confirmation box;
+  the refresh that follows must present the same keyring.
+- WM-20 icons (ES-28): fetched lazily from the winning repository, accepted
+  only as PNG (signature, IHDR, ≤ 512 px, ≤ 64 KiB), cached under
+  `/data/woob/icons` (negative cache `.none`), served with `image/png`,
+  `nosniff` and a sandbox CSP.
+- WM-34: `accounts.review_fields` (migration 0006) lists the parameters to
+  point out in the form; values of parameters the module no longer declares
+  are erased at the review.
 - Parameter review (WM-34) compares keys only (kind, required, secrecy,
   choices), never values: an account is flagged when a new required
   parameter is missing, or a parameter it sets was removed or changed.

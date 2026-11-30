@@ -156,23 +156,49 @@ def _form_page(
     )
 
 
+def _choose_module(ctx: Ctx, error: str = "") -> Response:
+    """Installed modules first, then the document modules of the catalogue,
+    installed when chosen (WM-22)."""
+    from paperwoob.modules.catalogue import offers  # noqa: PLC0415
+
+    installed = workers.installed_modules(ctx.settings)
+    catalogue = offers(ctx.db)
+    installable = [
+        offer
+        for name, offer in sorted(catalogue.items())
+        if name not in installed
+        and offer.entry.compatible
+        and "CapDocument" in offer.entry.capabilities
+    ]
+    descriptions = {name: offer.entry.description for name, offer in catalogue.items()}
+    return ctx.render(
+        "accounts/choose_module.html",
+        modules=installed,
+        installable=installable,
+        descriptions=descriptions,
+        error=error,
+    )
+
+
 @router.get("/new")
 def new_account(ctx: CtxDep, module: str = "") -> Response:
     require_user(ctx)
-    modules = workers.installed_modules(ctx.settings)
     if not module:
-        return ctx.render("accounts/choose_module.html", modules=modules)
-    if module not in modules:
-        raise HTTPException(status_code=404)
+        return _choose_module(ctx)
+    if module not in workers.installed_modules(ctx.settings):
+        from paperwoob.modules.catalogue import offers  # noqa: PLC0415
+
+        offer = offers(ctx.db).get(module)
+        if offer is None or not offer.entry.compatible:
+            raise HTTPException(status_code=404)
+        return ctx.render("accounts/install_module.html", offer=offer)
     try:
         info = ctx.services.modules.get(ctx.settings, module)
     except workers.ModuleUnavailable as exc:
-        return ctx.render("accounts/choose_module.html", modules=modules, error=str(exc))
+        return _choose_module(ctx, str(exc))
     if not info.document_capable:
-        return ctx.render(
-            "accounts/choose_module.html",
-            modules=modules,
-            error=ctx.t.gettext("This module does not provide documents (CapDocument)."),
+        return _choose_module(
+            ctx, ctx.t.gettext("This module does not provide documents (CapDocument).")
         )
     return _form_page(
         ctx,
@@ -575,7 +601,13 @@ def edit_account(ctx: CtxDep, account_id: int) -> Response:
         values={k: v for k, v in params.items() if k not in secrets},
         secrets_set=secrets,
         modes=dict(account.secret_modes),
-        errors={},
+        # WM-34: what the last module update added or changed stands out.
+        errors={
+            key: ctx.t.gettext("New or changed by the last module update: check this value.")
+            for key in (account.review_fields or [])
+        }
+        if account.needs_review
+        else {},
         general_errors=[],
         name=account.name,
         doc_types=account.doc_types,
@@ -643,6 +675,7 @@ def update_account(ctx: CtxDep, account_id: int) -> Response:
         service.set_status(account, AccountStatus.NEW)
     if account.needs_review:
         account.needs_review = False
+        account.review_fields = None
         if account.status is AccountStatus.CONFIG_REVIEW:
             service.set_status(account, AccountStatus.NEW)
     if submission.typed_secrets:

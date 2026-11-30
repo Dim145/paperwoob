@@ -20,7 +20,7 @@ from paperwoob.module_paths import (
     installed_modules_dir,
     validate_module_name,
 )
-from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, verified_module_dir
+from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, modules_in_use
 from paperwoob.providers.base import ModuleInfo, ProviderError, RemoteSubscription
 from paperwoob.sync.engine import worker_options
 from paperwoob.worker.client import WorkerSession
@@ -58,17 +58,18 @@ class ModuleInfoCache:
 
     def get(self, settings: Settings, module: str) -> ModuleInfo:
         try:
-            directory = verified_module_dir(settings, module, actor="web")
+            with modules_in_use(settings, module, actor="web") as directory:
+                path = directory / module
+                stamp = path.stat().st_mtime if path.exists() else 0.0
+                with self._lock:
+                    cached = self._items.get(module)
+                if cached is not None and cached[0] == stamp:
+                    return cached[1]
+                info = _describe(settings, directory, module)
         except (ModuleNotInstalledError, ValueError) as exc:
             raise ModuleUnavailable(f"module {module!r} is not installed") from exc
         except (ModuleTamperedError, ModulesBusyError) as exc:
             raise ModuleUnavailable(str(exc)) from exc
-        stamp = (directory / module).stat().st_mtime if (directory / module).exists() else 0.0
-        with self._lock:
-            cached = self._items.get(module)
-        if cached is not None and cached[0] == stamp:
-            return cached[1]
-        info = _describe(settings, directory, module)
         with self._lock:
             self._items[module] = (stamp, info)
         return info
@@ -90,13 +91,15 @@ def _describe(settings: Settings, directory: Path, module: str) -> ModuleInfo:
 
 def validate(settings: Settings, module: str, params: dict[str, str]) -> list[str]:
     """Keys the module refuses (its own rules, evaluated in a worker)."""
+    secrets = [v for v in params.values() if len(v) >= 6]
     try:
-        directory = verified_module_dir(settings, module, actor="web")
+        with (
+            modules_in_use(settings, module, actor="web") as directory,
+            _session(settings, directory, "validate", secrets) as worker,
+        ):
+            return worker.validate(module, params)
     except (ModuleTamperedError, ModulesBusyError) as exc:
         raise ModuleUnavailable(str(exc)) from exc
-    secrets = [v for v in params.values() if len(v) >= 6]
-    with _session(settings, directory, "validate", secrets) as worker:
-        return worker.validate(module, params)
 
 
 @dataclass(slots=True)
@@ -109,17 +112,18 @@ class LoginTest:
 
 def test_login(settings: Settings, module: str, backend: str, params: dict[str, str]) -> LoginTest:
     """WM-35: check the credentials and list the subscriptions, non-interactively."""
-    try:
-        directory = verified_module_dir(settings, module, actor="web")
-    except (ModuleTamperedError, ModulesBusyError) as exc:
-        return LoginTest(False, ErrorKind.MODULE_TAMPERED.value, str(exc))
     secrets = [v for v in params.values() if len(v) >= 6]
     try:
-        with _session(settings, directory, "check", secrets) as worker:
+        with (
+            modules_in_use(settings, module, actor="web") as directory,
+            _session(settings, directory, "check", secrets) as worker,
+        ):
             worker.open(module, backend, params, {}, interactive=False)
             result = worker.check_credentials()
             subscriptions = worker.list_subscriptions() if result.valid else []
             worker.close()
+    except (ModuleTamperedError, ModulesBusyError) as exc:
+        return LoginTest(False, ErrorKind.MODULE_TAMPERED.value, str(exc))
     except ProviderError as exc:
         return LoginTest(False, exc.kind.value, exc.message or "")
     return LoginTest(result.valid, "", result.message or "", subscriptions)

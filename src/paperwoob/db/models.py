@@ -160,6 +160,8 @@ class Account(TimestampMixin, Base):
     status: Mapped[AccountStatus] = mapped_column(_enum(AccountStatus), default=AccountStatus.NEW)
     status_message: Mapped[str | None] = mapped_column(Text)
     needs_review: Mapped[bool] = mapped_column(default=False)
+    #: WM-34: parameters to point out in the form after a module update.
+    review_fields: Mapped[list[str] | None]
     consecutive_failures: Mapped[int] = mapped_column(default=0)
     initial_import_mode: Mapped[InitialImportMode | None] = mapped_column(_enum(InitialImportMode))
     initial_import_since: Mapped[date | None] = mapped_column(Date)

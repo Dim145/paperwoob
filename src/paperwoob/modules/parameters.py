@@ -6,8 +6,10 @@ those of the previous version. An account whose configuration may no longer
 fit — a new required parameter it lacks, a parameter it sets that was
 removed or changed type, secrecy or choices — moves to ``config_review``
 with the reasons, so that the administrator checks it before the next run
-fails. Values are compared by key only; the module's own validation rules
-still run in workers only.
+fails: the form points out the new or changed parameters, and the values of
+the parameters the module no longer declares are erased. Specifications are
+compared by key only; the module's own validation rules still run in workers
+only.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from paperwoob.accounts import AccountService
 from paperwoob.config import Settings
 from paperwoob.db.models import Account, Module
 from paperwoob.enums import AccountStatus
-from paperwoob.modules.integrity import verified_module_dir
+from paperwoob.modules.integrity import modules_in_use
 from paperwoob.providers.base import ModuleInfo
 from paperwoob.sync.engine import worker_options
 from paperwoob.vault import Vault
@@ -63,9 +65,28 @@ def review_reasons(
     return reasons
 
 
+def changed_keys(
+    before: dict[str, dict[str, Any]], after: dict[str, dict[str, Any]], keys: set[str]
+) -> tuple[set[str], set[str]]:
+    """(parameters to point out in the form, parameters whose values must go)."""
+    highlight = {
+        key
+        for key, spec in after.items()
+        if spec["required"] and not before.get(key, {}).get("required") and key not in keys
+    }
+    highlight |= {
+        key
+        for key in keys & before.keys() & after.keys()
+        if any(after[key][part] != before[key][part] for part in ("kind", "masked", "choices"))
+    }
+    return highlight, (keys & before.keys()) - after.keys()
+
+
 def describe_installed(session: Session, settings: Settings, name: str) -> ModuleInfo:
-    directory = verified_module_dir(settings, name, session=session, actor="parameter-check")
-    with WorkerSession(worker_options(settings), modules_dir=directory, label="describe") as worker:
+    with (
+        modules_in_use(settings, name, session=session, actor="parameter-check") as directory,
+        WorkerSession(worker_options(settings), modules_dir=directory, label="describe") as worker,
+    ):
         return worker.describe(name)
 
 
@@ -99,11 +120,20 @@ def review_parameters(
     if review.changed and before is not None:
         service = AccountService(session, vault)
         for account in session.scalars(select(Account).where(Account.module == name)):
-            keys = set(service.params(account)) | set(service.ask_fields(account))
+            params = service.params(account)
+            keys = set(params) | set(service.ask_fields(account))
             reasons = review_reasons(before, after, keys)
             if not reasons:
                 continue
             review.accounts[account.name] = reasons
+            highlight, removed = changed_keys(before, after, keys)
+            if removed:
+                # WM-34: values of parameters the module no longer declares are erased.
+                service.set_params(account, {k: v for k, v in params.items() if k not in removed})
+                account.secret_modes = {
+                    k: v for k, v in (account.secret_modes or {}).items() if k not in removed
+                }
+            account.review_fields = sorted(highlight)
             account.needs_review = True
             if account.status is not AccountStatus.DISABLED:
                 service.set_status(

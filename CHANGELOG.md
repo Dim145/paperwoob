@@ -84,6 +84,30 @@ uses [Semantic Versioning](https://semver.org/).
   when `PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES=true`. English and French.
 - The global update policy can be chosen in the interface unless
   `PAPERWOOB_WOOB_UPDATE_POLICY` sets it (then shown locked, EF-65).
+- Completed against section 4 of the specification:
+  - no module update, rollback or removal while a worker uses the modules
+    (synchronisations hold a shared lock for their whole run; an update
+    gives up after a few seconds and says so), and accounts whose module was
+    failing or altered run again after it changed (WM-25);
+  - an altered module moves its accounts to “Module altered” at once and
+    raises an alert shown on the dashboard, cleared once repaired; the module
+    page offers to reinstall it from its repository (WM-26);
+  - a refused repository keyring raises an alert too (WM-10);
+  - choosing a website that is not installed yet when creating an account
+    installs its module, after a re-authentication (WM-22);
+  - after an update, the account form points out new or changed parameters
+    and the values of removed ones are erased (WM-34, migration 0006);
+  - the module page shows the document types, the declared parameters,
+    the website, the capabilities and a link to woob's tracker (WM-21);
+  - a third-party repository is added in two steps: its keyring
+    fingerprint is shown, then pinned on explicit confirmation (WM-12);
+    repositories show their type and number of modules, and their priority
+    can be changed (WM-11, WM-14);
+  - a permanent warning is shown while unsigned modules are allowed (WM-13);
+  - the catalogue shows each module's status, installed version, accounts
+    and icon; icons are not signed, so they are served only as checked,
+    small PNG files (WM-20, ES-28); the dashboard counts the updates
+    available (WM-23).
 
 ### Added — J3 (web interface and its security base)
 

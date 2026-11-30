@@ -5,6 +5,7 @@
 <div class="page-head">
   {{ m.back("/modules", "woob modules") }}
   <div class="title-row">
+    <img class="module-icon" src="/modules/{{ name }}/icon" alt="" width="32" height="32">
     <h1 class="t-title mono">{{ name }}</h1>
     {% if module %}
     {% if module.status.value == "tampered" %}{{ m.badge("Altered", "error") }}{% else %}{{ m.badge("Verified", "success") }}{% endif %}
@@ -15,7 +16,10 @@
 </div>
 {{ m.flash(message, messages) }}
 {% if module and module.status.value == "tampered" %}
-<div class="alert alert-error" role="alert"><p>{{ _("The files of this module differ from its signed version: no account can use it until it is restored, reinstalled or removed.") }}{% if module.status_message %} <span class="t-small">({{ module.status_message }})</span>{% endif %}</p></div>
+<div class="alert alert-error" role="alert">
+  <p>{{ _("The files of this module differ from its signed version: no account can use it until it is restored, reinstalled or removed.") }}{% if module.status_message %} <span class="t-small">({{ module.status_message }})</span>{% endif %}</p>
+  {% if offer and offer.entry.compatible %}<form class="inline-form" method="post" action="/modules/{{ name }}/install">{{ m.csrf() }}<button class="btn btn-small" type="submit">{{ _("Reinstall from the repository") }}</button></form>{% endif %}
+</div>
 {% endif %}
 
 <div class="columns">
@@ -78,9 +82,29 @@
           <div class="actions"><button class="btn" type="submit">{{ _("Install") }}</button></div>
         </form>
         {% else %}
-        <p>{{ _("This module needs another woob version ({spec}) than the one of this image.", spec=offer.entry.woob_spec) }}</p>
+        <p>{{ _("This module needs another woob version ({spec}) than the one of this image.", spec=offer.entry.woob_spec) }} {{ _("Update the paperwoob image to use it.") }}</p>
         {% endif %}
       </div></div>
+    </section>
+    {% endif %}
+
+    {% if info %}
+    <section class="section" aria-labelledby="params-title">
+      <h2 class="t-section" id="params-title">{{ _("Parameters") }}</h2>
+      <p class="t-small t-muted">{{ _("Declared by the module, read in a confined worker.") }}</p>
+      {% if info.fields %}
+      <div class="card"><div class="rows">
+        {% for field in info.fields if not field.transient %}
+        <div class="row row-line">
+          <span class="t-strong">{{ field.label or field.key }}</span>
+          <span class="mono t-small">{{ field.key }}</span>
+          <span class="t-small t-muted">{{ _(field_kinds.get(field.kind.value, "Text")) }}{% if field.required %} · {{ _("required") }}{% endif %}{% if field.masked %} · {{ _("secret") }}{% endif %}</span>
+        </div>
+        {% endfor %}
+      </div></div>
+      {% else %}
+      <div class="card card-empty"><p>{{ _("This module declares no parameter.") }}</p></div>
+      {% endif %}
     </section>
     {% endif %}
 
@@ -114,7 +138,10 @@
       {% endif %}
       {% if repository %}<div class="fact"><dt>{{ _("Repository") }}</dt><dd class="mono t-small">{{ repository.url }}</dd></div>
       {% elif offer %}<div class="fact"><dt>{{ _("Repository") }}</dt><dd class="mono t-small">{{ offer.repository.url }}</dd></div>{% endif %}
+      {% if info and info.website %}<div class="fact"><dt>{{ _("Website") }}</dt><dd class="mono t-small">{{ info.website }}</dd></div>{% endif %}
+      {% if info %}<div class="fact"><dt>{{ _("Documents") }}</dt><dd>{% for kind in info.accepted_document_types %}{{ _(document_type(kind)) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd></div>{% endif %}
       {% if offer %}
+      {% if offer.entry.capabilities %}<div class="fact"><dt>{{ _("Capabilities") }}</dt><dd class="mono t-small">{{ offer.entry.capabilities|join(", ") }}</dd></div>{% endif %}
       {% if offer.entry.dependencies %}<div class="fact"><dt>{{ _("Needs") }}</dt><dd class="mono">{{ offer.entry.dependencies|join(", ") }}</dd></div>{% endif %}
       <div class="fact"><dt>{{ _("Maintainer") }}</dt><dd>{{ offer.entry.maintainer or "—" }}</dd></div>
       <div class="fact"><dt>{{ _("Licence") }}</dt><dd>{{ offer.entry.license or "—" }}</dd></div>

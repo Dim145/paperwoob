@@ -600,3 +600,25 @@ def test_module_error_offers_a_bug_report_without_personal_data(
     assert "paperwoob_fake" in page.text and "KeyError" in page.text
     assert fake_login not in page.text and "pw-" not in page.text
     assert "readonly" in page.text
+
+
+# ---------------------------------------------------------- module page and review (WM-21, WM-34)
+
+
+def test_module_page_lists_parameters_and_review_fields_stand_out(
+    ui: Browser, web_engine: Engine, web_settings: Settings, fake_login: str
+) -> None:
+    page = ui.get("/modules/paperwoob_fake").text
+    assert "Parameters" in page and "Login" in page and "Documents" in page
+    assert "Bill" in page or "bill" in page.lower()
+    assert "https://gitlab.com/woob/woob/-/issues" in page
+
+    account_id = _account(web_engine, web_settings, "Operator", fake_login)
+    with Session(web_engine) as db:
+        account = db.get(Account, account_id)
+        assert account is not None
+        account.needs_review = True
+        account.review_fields = ["region"]
+        db.commit()
+    form = ui.get(f"/accounts/{account_id}/edit").text
+    assert "New or changed by the last module update" in form

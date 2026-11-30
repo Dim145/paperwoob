@@ -29,6 +29,9 @@
     </div>
   </header>
   <main class="content" id="main">
+    {% if ctx.settings.allow_unsigned_repositories %}
+    <div class="alert alert-error" role="note"><p>{{ _("Unsigned woob modules are allowed (PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES): reserved for developing and testing modules, never for daily use.") }}</p></div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 </div>

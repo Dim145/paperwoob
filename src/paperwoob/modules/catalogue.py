@@ -19,7 +19,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from paperwoob import audit
+from paperwoob import audit, settings_store
 from paperwoob.config import Settings
 from paperwoob.db.models import CatalogueEntry, Module, ModuleEvent, Repository
 from paperwoob.db.types import utcnow
@@ -43,6 +43,8 @@ from paperwoob.storage import WoobPaths, write_private
 
 #: Marker used in ``module_events.module`` for repository-wide events.
 REPOSITORY_WIDE = "*"
+#: Alert raised when a repository presents another keyring (WM-10).
+KEYRING_ALERT = "woob_keyring"
 _MAX_ERROR = 1000
 
 
@@ -153,6 +155,8 @@ def refresh_repository(
         audit.record(
             session, "repository.keyring_rejected", actor=actor, target=url, details=details
         )
+        # WM-10: an alert, not only a log line. ``kind`` names the repository.
+        settings_store.raise_alert(session, KEYRING_ALERT, url, str(exc))
         _fail(session, repository, str(exc))
         raise
     except RepositoryUntrustedError as exc:
@@ -178,6 +182,9 @@ def refresh_repository(
     repository.obsolete = parsed.obsolete
     repository.last_index_update = utcnow()
     repository.last_error = None
+    alert = settings_store.get_alert(session, KEYRING_ALERT)
+    if alert and alert.get("kind") == url:
+        settings_store.clear_alert(session, KEYRING_ALERT)
     session.flush()
     update_module_states(session)
     session.commit()

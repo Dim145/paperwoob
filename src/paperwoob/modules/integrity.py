@@ -29,11 +29,11 @@ from typing import Final
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from paperwoob import audit
+from paperwoob import audit, settings_store
 from paperwoob.config import Settings
 from paperwoob.db.engine import create_db_engine
-from paperwoob.db.models import Module, ModuleEvent
-from paperwoob.enums import ModuleEventKind, ModuleStatus
+from paperwoob.db.models import Account, Module, ModuleEvent
+from paperwoob.enums import AccountStatus, ErrorKind, ModuleEventKind, ModuleStatus
 from paperwoob.module_paths import (
     ModuleNotInstalledError,
     installed_modules_dir,
@@ -41,8 +41,12 @@ from paperwoob.module_paths import (
 )
 from paperwoob.storage import WoobPaths
 
+#: Alert raised while installed modules are altered (WM-26).
+TAMPERED_ALERT: Final = "woob_modules"
 #: How long a worker start waits for a module swap in progress.
 SWAP_WAIT_SECONDS: Final = 30.0
+#: How long an update waits for the workers using the modules (WM-25).
+UPDATE_WAIT_SECONDS: Final = 5.0
 _MAX_LISTED: Final = 20
 
 
@@ -119,10 +123,19 @@ def operation_lock(paths: WoobPaths) -> Iterator[Path]:
 
 @contextlib.contextmanager
 def swap_lock(paths: WoobPaths, *, exclusive: bool) -> Iterator[None]:
-    """Held exclusively while files are swapped and recorded, shared while checked."""
-    operation = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
-    busy = "woob modules are being changed, try again"
-    with _flock(staging_dir(paths) / ".swap.lock", operation, wait=SWAP_WAIT_SECONDS, busy=busy):
+    """Shared by checks and by workers for their whole run (WM-25); exclusive
+    while module files are swapped and recorded.
+
+    An update does not wait for a synchronisation to end: it gives up after
+    a few seconds and says so (automatic updates retry at the next check).
+    """
+    if exclusive:
+        operation, wait = fcntl.LOCK_EX, UPDATE_WAIT_SECONDS
+        busy = "a synchronisation or another worker is using the modules: try again when it ends"
+    else:
+        operation, wait = fcntl.LOCK_SH, SWAP_WAIT_SECONDS
+        busy = "woob modules are being changed, try again"
+    with _flock(staging_dir(paths) / ".swap.lock", operation, wait=wait, busy=busy):
         yield
 
 
@@ -210,13 +223,22 @@ _reported_unexpected: set[tuple[str, ...]] = set()
 
 
 def record(session: Session, report: IntegrityReport, *, actor: str) -> None:
-    """Mark tampered modules (once per detection) and audit. Commits."""
+    """Mark tampered modules and their accounts (once per detection), raise the
+    alert and audit (WM-26). Commits."""
+    settings_store.raise_alert(
+        session, TAMPERED_ALERT, ErrorKind.MODULE_TAMPERED.value, report.summary()
+    )
     for problem in report.problems:
         module = session.get(Module, problem.module)
         if module is None or module.status is ModuleStatus.TAMPERED:
             continue
         module.status = ModuleStatus.TAMPERED
         module.status_message = problem.reason
+        for account in session.scalars(select(Account).where(Account.module == problem.module)):
+            account.status = AccountStatus.MODULE_TAMPERED
+            account.status_message = (
+                f"module {problem.module}: files differ from the signed version"
+            )
         session.add(
             ModuleEvent(
                 module=problem.module,
@@ -249,6 +271,9 @@ def verify_installed(session: Session, settings: Settings, *, actor: str) -> Int
         report = check_integrity(session, settings)
     if not report.ok:
         record(session, report, actor=actor)
+    elif settings_store.get_alert(session, TAMPERED_ALERT):
+        settings_store.clear_alert(session, TAMPERED_ALERT)
+        session.commit()
     return report
 
 
@@ -291,3 +316,18 @@ def _verify(settings: Settings, session: Session | None, actor: str) -> Integrit
             return verify_installed(own, settings, actor=actor)
     finally:
         engine.dispose()
+
+
+@contextlib.contextmanager
+def modules_in_use(
+    settings: Settings,
+    module: str,
+    extra: tuple[Path, ...] | list[Path] = (),
+    *,
+    session: Session | None = None,
+    actor: str = "worker-start",
+) -> Iterator[Path]:
+    """:func:`verified_module_dir`, then keep the modules from being updated,
+    rolled back or removed until the caller's workers are done (WM-25)."""
+    with swap_lock(WoobPaths.under(settings.data_dir), exclusive=False):
+        yield verified_module_dir(settings, module, extra, session=session, actor=actor)

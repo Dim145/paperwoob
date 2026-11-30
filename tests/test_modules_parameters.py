@@ -81,6 +81,9 @@ def _fake_module_archive(variant: bool = False) -> bytes:
         )
         assert old in source
         source = source.replace(old, new)
+        delay = '        ValueInt("delay", label="Delay in seconds (slow scenario)", default=60),\n'
+        assert delay in source
+        source = source.replace(delay, "")
     files = {
         "__init__.py": (FAKE_MODULES / "paperwoob_fake" / "__init__.py").read_bytes(),
         "module.py": source.encode(),
@@ -113,6 +116,9 @@ def test_accounts_are_flagged_when_parameters_change(
         accounts = AccountService(session, vault)
         accounts.create("demo", "paperwoob_fake", {"login": "someone", "region": "be"})
         accounts.create("other", "paperwoob_fake", {"login": "else", "contract": "C-1"})
+        accounts.create(
+            "slow", "paperwoob_fake", {"login": "slow", "contract": "C-2", "delay": "5"}
+        )
         session.commit()
 
         # First reading: the baseline, nobody is flagged.
@@ -137,8 +143,14 @@ def test_accounts_are_flagged_when_parameters_change(
         assert report.warnings == []
         assert report.reviews == {
             "demo": ["new required parameter 'contract'", "parameter 'region' changed"],
+            "slow": ["parameter 'delay' was removed"],
         }
+        slow = accounts.get("slow")
+        assert "delay" not in accounts.params(slow)  # WM-34: erased
+        assert accounts.params(slow)["contract"] == "C-2"
+        assert slow.review_fields == []
         demo = accounts.get("demo")
+        assert demo.review_fields == ["contract", "region"]
         assert demo.status is AccountStatus.CONFIG_REVIEW
         assert demo.needs_review
         assert demo.status_message and "contract" in demo.status_message

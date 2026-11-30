@@ -8,6 +8,7 @@ database.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import shutil
 import tempfile
@@ -41,7 +42,7 @@ from paperwoob.enums import (
 )
 from paperwoob.logging_setup import redact
 from paperwoob.module_paths import ModuleNotInstalledError, module_dirs, woob_core_version
-from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, verified_module_dir
+from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, modules_in_use
 from paperwoob.paperless.client import PaperlessError, PaperlessRejected
 from paperwoob.providers.base import ProviderError, RemoteDocument, RemoteSubscription
 from paperwoob.sync.sinks import DeliveryTarget, Sink
@@ -406,9 +407,13 @@ class SyncEngine:
         diagnostic: bool = False,
         capture_http: bool = False,
     ) -> None:
+        # WM-25: no module update while this run's worker uses the modules.
+        hold = contextlib.ExitStack()
         try:
-            modules_dir = verified_module_dir(
-                self.settings, account.module, self.extra_module_dirs, session=session
+            modules_dir = hold.enter_context(
+                modules_in_use(
+                    self.settings, account.module, self.extra_module_dirs, session=session
+                )
             )
         except ModuleNotInstalledError as exc:
             raise ProviderError(ErrorKind.MODULE_ERROR, str(exc)) from exc
@@ -416,88 +421,89 @@ class SyncEngine:
             raise ProviderError(ErrorKind.MODULE_TAMPERED, str(exc)) from exc
         except ModulesBusyError as exc:
             raise ProviderError(ErrorKind.WORKER_FAILURE, str(exc)) from exc
-        params = {**accounts.params(account), **asked}
-        state = accounts.session_state(account)
-        secrets = [v for v in (*params.values(), *_string_leaves(state)) if len(v) >= 6]
-        # Diagnostic captures mask every value the account or its session holds.
-        capture_secrets = (
-            secret_variants([*params.values(), *_string_leaves(state)]) if diagnostic else []
-        )
-        counters = report.counters
-        for key in (
-            "subscriptions",
-            "discovered",
-            "known",
-            "skipped",
-            "unavailable",
-            "uploaded",
-            "imported",
-            "duplicates",
-            "pending",
-            "failed",
-        ):
-            counters[key] = 0
-        # Prepare the sink first: no website login if Paperless is unusable.
-        log.extend(f"warning: {w}" for w in self.sink.begin(session, account, dry_run=dry_run))
-
-        transit_dir = Path(tempfile.mkdtemp(prefix="pw-transit-", dir=self.options.tmp_root))
-        worker = WorkerSession(
-            replace(self.options, diagnostic=True, capture_http=capture_http)
-            if diagnostic
-            else self.options,
-            modules_dir=modules_dir,
-            label=f"account {account.id}",
-            secrets=secrets,
-            interaction_handler=handler,
-        )
-        try:
-            worker.start()
-            report.sandbox = worker.sandbox.model_dump() if worker.sandbox else {}
-            worker.open(
-                account.module,
-                backend_name(account),
-                params,
-                state,
-                interactive=handler is not None,
+        with hold:
+            params = {**accounts.params(account), **asked}
+            state = accounts.session_state(account)
+            secrets = [v for v in (*params.values(), *_string_leaves(state)) if len(v) >= 6]
+            # Diagnostic captures mask every value the account or its session holds.
+            capture_secrets = (
+                secret_variants([*params.values(), *_string_leaves(state)]) if diagnostic else []
             )
-            del params, state
-            first_import = account.last_run_at is None
-            for remote in worker.list_subscriptions():
-                sub = self._upsert_subscription(session, account, remote)
-                counters["subscriptions"] += 1
-                if not sub.enabled:
-                    continue
-                types = set(sub.doc_types or account.doc_types or []) or None
-                for doc in worker.list_documents(remote.id, types):
-                    self._handle_document(
-                        session,
-                        worker,
-                        account=account,
-                        sub=sub,
-                        doc=doc,
-                        report=report,
-                        transit_dir=transit_dir,
-                        dry_run=dry_run,
-                        first_import=first_import,
-                        types=types,
-                    )
-                session.commit()
-            # Saved in dry runs too: a 2FA completed during a simulation is not lost.
-            accounts.save_session_state(account, worker.close())
-        finally:
-            if not diagnostic:
-                log.extend(worker.log_lines)
-            worker.stop()
-            shutil.rmtree(transit_dir, ignore_errors=True)
-            if diagnostic:
-                # Cleaned here, while the secrets are known; DEBUG lines stay out
-                # of the run log stored in the database.
-                report.worker_log = [redact(line, capture_secrets) for line in worker.log_lines]
-                report.diagnostic_files = {
-                    name: clean_har(data, capture_secrets) if name.endswith(".har") else b""
-                    for name, data in worker.diagnostic_files.items()
-                }
-                log.append(f"diagnostic: {len(report.worker_log)} worker log lines captured")
+            counters = report.counters
+            for key in (
+                "subscriptions",
+                "discovered",
+                "known",
+                "skipped",
+                "unavailable",
+                "uploaded",
+                "imported",
+                "duplicates",
+                "pending",
+                "failed",
+            ):
+                counters[key] = 0
+            # Prepare the sink first: no website login if Paperless is unusable.
+            log.extend(f"warning: {w}" for w in self.sink.begin(session, account, dry_run=dry_run))
+
+            transit_dir = Path(tempfile.mkdtemp(prefix="pw-transit-", dir=self.options.tmp_root))
+            worker = WorkerSession(
+                replace(self.options, diagnostic=True, capture_http=capture_http)
+                if diagnostic
+                else self.options,
+                modules_dir=modules_dir,
+                label=f"account {account.id}",
+                secrets=secrets,
+                interaction_handler=handler,
+            )
+            try:
+                worker.start()
+                report.sandbox = worker.sandbox.model_dump() if worker.sandbox else {}
+                worker.open(
+                    account.module,
+                    backend_name(account),
+                    params,
+                    state,
+                    interactive=handler is not None,
+                )
+                del params, state
+                first_import = account.last_run_at is None
+                for remote in worker.list_subscriptions():
+                    sub = self._upsert_subscription(session, account, remote)
+                    counters["subscriptions"] += 1
+                    if not sub.enabled:
+                        continue
+                    types = set(sub.doc_types or account.doc_types or []) or None
+                    for doc in worker.list_documents(remote.id, types):
+                        self._handle_document(
+                            session,
+                            worker,
+                            account=account,
+                            sub=sub,
+                            doc=doc,
+                            report=report,
+                            transit_dir=transit_dir,
+                            dry_run=dry_run,
+                            first_import=first_import,
+                            types=types,
+                        )
+                    session.commit()
+                # Saved in dry runs too: a 2FA completed during a simulation is not lost.
+                accounts.save_session_state(account, worker.close())
+            finally:
+                if not diagnostic:
+                    log.extend(worker.log_lines)
+                worker.stop()
+                shutil.rmtree(transit_dir, ignore_errors=True)
+                if diagnostic:
+                    # Cleaned here, while the secrets are known; DEBUG lines stay out
+                    # of the run log stored in the database.
+                    report.worker_log = [redact(line, capture_secrets) for line in worker.log_lines]
+                    report.diagnostic_files = {
+                        name: clean_har(data, capture_secrets) if name.endswith(".har") else b""
+                        for name, data in worker.diagnostic_files.items()
+                    }
+                    log.append(f"diagnostic: {len(report.worker_log)} worker log lines captured")
         if not dry_run:
             # Follow Paperless consumption once the website session is closed.
             for key, value in self.sink.finish(session, account).items():

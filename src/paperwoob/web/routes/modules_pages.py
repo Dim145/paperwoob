@@ -9,6 +9,8 @@ a few dozen more, verified with ``gpgv`` in a confined process.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import logging
 import re
 from dataclasses import dataclass
@@ -20,9 +22,15 @@ from starlette.responses import Response
 
 from paperwoob import audit
 from paperwoob.config import UpdatePolicy
-from paperwoob.db.models import Account, Module, ModuleEvent, Repository
+from paperwoob.db.models import Account, CatalogueEntry, Module, ModuleEvent, Repository
 from paperwoob.diagnostics import WOOB_TRACKER
-from paperwoob.enums import ModuleEventKind, ModuleUpdatePolicy, RepositoryKind
+from paperwoob.enums import (
+    ModuleEventKind,
+    ModuleStatus,
+    ModuleUpdatePolicy,
+    RepositoryKind,
+    RunTrigger,
+)
 from paperwoob.messages import N_
 from paperwoob.module_paths import MODULE_NAME_RE, woob_core_version
 from paperwoob.modules.catalogue import (
@@ -30,6 +38,7 @@ from paperwoob.modules.catalogue import (
     ensure_official_repository,
     offers,
     refresh_repository,
+    update_module_states,
 )
 from paperwoob.modules.gpg import SignatureError
 from paperwoob.modules.installer import ModuleInstallError, install_module, read_archive
@@ -41,6 +50,7 @@ from paperwoob.modules.integrity import (
 )
 from paperwoob.modules.management import (
     FROZEN,
+    accounts_to_relaunch,
     effective_policy,
     global_policy,
     remove_module,
@@ -52,12 +62,16 @@ from paperwoob.modules.management import (
 )
 from paperwoob.modules.parameters import review_parameters
 from paperwoob.modules.repository import (
+    KEYRING,
+    MAX_KEYRING_BYTES,
+    RepositoryClient,
     RepositoryError,
     normalise_repository_url,
     official_repository_url,
 )
 from paperwoob.providers.base import ProviderError
-from paperwoob.storage import WoobPaths
+from paperwoob.storage import WoobPaths, write_private
+from paperwoob.web import workers
 from paperwoob.web.context import Ctx, page_context, require_reauth, require_user
 
 logger = logging.getLogger(__name__)
@@ -90,6 +104,17 @@ MESSAGES: Final = {
     "repository_removed": N_("Repository removed."),
 }
 
+FIELD_KINDS: Final = {
+    "text": N_("Text"),
+    "secret": N_("Secret"),
+    "bool": N_("Yes or no"),
+    "int": N_("Whole number"),
+    "float": N_("Number"),
+    "choice": N_("Choice"),
+    "date": N_("Date"),
+    "unknown": N_("Text"),
+}
+
 POLICY_LABELS: Final = {
     "auto": N_("Automatic"),
     "notify": N_("Notify only"),
@@ -110,6 +135,21 @@ def format_version(version: str | None) -> str:
 def fingerprint_groups(value: str | None) -> list[str]:
     value = (value or "").upper()
     return [value[i : i + 4] for i in range(0, len(value), 4)]
+
+
+def catalogue_status(row: InstalledRow | None) -> tuple[str, str] | None:
+    """WM-20: (label, badge tone) of an installed module, None otherwise."""
+    if row is None:
+        return None
+    if row.module.status is ModuleStatus.TAMPERED:
+        return N_("Altered"), "error"
+    if row.module.status is ModuleStatus.ERROR:
+        return N_("Error"), "error"
+    if row.policy == FROZEN:
+        return N_("Frozen"), "info"
+    if row.update:
+        return N_("Update available"), "attention"
+    return N_("Up to date"), "success"
 
 
 def _newer(available: str | None, installed: str | None) -> bool:
@@ -262,7 +302,12 @@ def _pending_lines(ctx: Ctx, rows: list[InstalledRow]) -> list[dict[str, Any]]:
 
 
 def _page(
-    ctx: Ctx, *, tab: str, errors: list[str] | None = None, status_code: int = 200
+    ctx: Ctx,
+    *,
+    tab: str,
+    errors: list[str] | None = None,
+    status_code: int = 200,
+    preview: dict[str, Any] | None = None,
 ) -> Response:
     tab = tab if tab in TABS else "installed"
     ensure_official_repository(ctx.db, ctx.settings)
@@ -288,10 +333,24 @@ def _page(
         and (not query or query in name or query in offer.entry.description.lower())
     ]
     pending = [row for row in rows if row.update and row.policy != FROZEN]
+    modules = {row.module.name: row for row in rows}
+    module_counts = {
+        int(repository_id): int(count)
+        for repository_id, count in ctx.db.execute(
+            select(CatalogueEntry.repository_id, func.count()).group_by(
+                CatalogueEntry.repository_id
+            )
+        )
+    }
     return ctx.render(
         "modules.html",
         status_code=status_code,
-        tab=tab,
+        tab="repositories" if preview else tab,
+        preview=preview,
+        module_counts=module_counts,
+        modules=modules,
+        account_counts=_account_counts(ctx),
+        catalogue_status=catalogue_status,
         errors=errors or [],
         messages=MESSAGES,
         rows=rows,
@@ -335,6 +394,20 @@ def _failed(ctx: Ctx, tab: str, exc: Exception) -> Response:
         errors=[ctx.t.gettext("The operation failed: {reason}", reason=reason)],
         status_code=409,
     )
+
+
+def _relaunch(ctx: Ctx, modules: list[str]) -> None:
+    """WM-25: accounts whose module was failing run again after it changed."""
+    runner = ctx.services.runner
+    if runner is None:
+        return
+    for name in accounts_to_relaunch(ctx.db, modules):
+        runner.submit(name, trigger=RunTrigger.SCHEDULE)
+
+
+def _after_change(ctx: Ctx, names: list[str]) -> None:
+    _review(ctx, names)
+    _relaunch(ctx, names)
 
 
 def _review(ctx: Ctx, names: list[str]) -> list[str]:
@@ -398,6 +471,7 @@ def update_all(ctx: CtxDep) -> Response:
         return _failed(ctx, "installed", exc)
     for warning in report.warnings:
         logger.warning("module update: %s", warning)
+    _relaunch(ctx, [result.name for result in report.updated])
     if report.errors:
         return _page(
             ctx,
@@ -437,8 +511,15 @@ def module_page(ctx: CtxDep, name: str) -> Response:
     repository = (
         ctx.db.get(Repository, module.repository_id) if module and module.repository_id else None
     )
+    info = None
+    if installed and module is not None and module.status is not ModuleStatus.TAMPERED:
+        # WM-21: document types and parameters, read in a worker (cached).
+        with contextlib.suppress(workers.ModuleUnavailable):
+            info = ctx.services.modules.get(ctx.settings, name)
     return ctx.render(
         "module.html",
+        info=info,
+        field_kinds=FIELD_KINDS,
         name=name,
         module=module if installed else None,
         offer=offer,
@@ -463,6 +544,60 @@ def module_page(ctx: CtxDep, name: str) -> Response:
     )
 
 
+_PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
+_MAX_ICON_BYTES: Final = 64 * 1024
+_MAX_ICON_SIDE: Final = 512
+
+
+def valid_png(data: bytes) -> bool:
+    """ES-28: an unsigned icon is served only if it is a small, plain PNG."""
+    if len(data) > _MAX_ICON_BYTES or len(data) < 33 or not data.startswith(_PNG_SIGNATURE):
+        return False
+    if data[12:16] != b"IHDR":
+        return False
+    width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    return 0 < width <= _MAX_ICON_SIDE and 0 < height <= _MAX_ICON_SIDE
+
+
+@router.get("/modules/{name}/icon")
+def module_icon(ctx: CtxDep, name: str) -> Response:
+    """Module icons are not signed by woob: checked, cached under /data, and
+    served as ``image/png`` only (never sniffed, never inline)."""
+    require_user(ctx)
+    name = _name(name)
+    cache = WoobPaths.under(ctx.settings.data_dir).root / "icons"
+    icon, missing = cache / f"{name}.png", cache / f"{name}.none"
+    if not icon.is_file() and not missing.is_file():
+        offer = offers(ctx.db).get(name)
+        if offer is None:
+            raise HTTPException(status_code=404)
+        try:
+            with RepositoryClient(timeout=10.0) as client:
+                data = client.download(
+                    f"{offer.repository.url}{name}.png", max_bytes=_MAX_ICON_BYTES
+                )
+        except RepositoryError:
+            data = b""
+        if valid_png(data):
+            write_private(icon, data)
+        else:
+            write_private(missing, b"")
+    if not icon.is_file():
+        raise HTTPException(status_code=404)
+    data = icon.read_bytes()
+    if not valid_png(data):
+        raise HTTPException(status_code=404)
+    return Response(
+        data,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 def _back(name: str, message: str) -> str:
     return f"/modules/{name}?msg={message}"
 
@@ -470,13 +605,16 @@ def _back(name: str, message: str) -> str:
 @router.post("/modules/{name}/install")
 def install(ctx: CtxDep, name: str) -> Response:
     name = _name(name)
-    require_reauth(ctx, f"/modules/{name}")
+    # WM-22: from the account creation, the form comes next.
+    follow = f"/accounts/new?module={name}"
+    next_page = follow if ctx.form.get("next") == follow else None
+    require_reauth(ctx, next_page or f"/modules/{name}")
     try:
         results = install_module(ctx.db, ctx.settings, name, actor=ctx.actor)
     except OPERATION_ERRORS as exc:
         return _failed(ctx, "catalogue", exc)
-    _review(ctx, [result.name for result in results])
-    return ctx.redirect(_back(name, "installed"))
+    _after_change(ctx, [result.name for result in results])
+    return ctx.redirect(next_page or _back(name, "installed"))
 
 
 @router.post("/modules/{name}/update")
@@ -487,7 +625,7 @@ def update_one(ctx: CtxDep, name: str) -> Response:
         results = install_module(ctx.db, ctx.settings, name, actor=ctx.actor)
     except OPERATION_ERRORS as exc:
         return _failed(ctx, "installed", exc)
-    _review(ctx, [result.name for result in results])
+    _after_change(ctx, [result.name for result in results])
     return ctx.redirect(_back(name, "updated"))
 
 
@@ -517,7 +655,7 @@ def rollback(ctx: CtxDep, name: str) -> Response:
         rollback_module(ctx.db, ctx.settings, name, actor=ctx.actor)
     except OPERATION_ERRORS as exc:
         return _failed(ctx, "installed", exc)
-    _review(ctx, [name])
+    _after_change(ctx, [name])
     return ctx.redirect(_back(name, "rolled_back"))
 
 
@@ -529,7 +667,7 @@ def restore(ctx: CtxDep, name: str) -> Response:
         restore_module(ctx.db, ctx.settings, name, actor=ctx.actor)
     except OPERATION_ERRORS as exc:
         return _failed(ctx, "installed", exc)
-    _review(ctx, [name])
+    _after_change(ctx, [name])
     return ctx.redirect(_back(name, "restored"))
 
 
@@ -549,6 +687,8 @@ def remove(ctx: CtxDep, name: str) -> Response:
 
 @router.post("/modules/repositories")
 def add_repository(ctx: CtxDep) -> Response:
+    """WM-12 in two steps: the keyring presented by the repository is shown,
+    then pinned only once the administrator explicitly confirms it."""
     require_reauth(ctx, "/modules?tab=repositories")
     if not ctx.settings.allow_custom_repositories:
         raise HTTPException(status_code=403)
@@ -558,24 +698,36 @@ def add_repository(ctx: CtxDep) -> Response:
     except ValueError:
         url = ""
         errors.append(ctx.t.gettext("Give the https:// address of a woob repository."))
-    fingerprint = ctx.form.get("fingerprint").strip().lower().replace(":", "").replace(" ", "")
-    if not _HEX64.match(fingerprint):
-        errors.append(
-            ctx.t.gettext("Give the SHA-256 of the repository keyring (64 hexadecimal characters).")
-        )
     try:
-        priority = int(ctx.form.get("priority") or "10")
+        priority = max(-100, min(int(ctx.form.get("priority") or "10"), 100))
     except ValueError:
         priority = 10
     if url and ctx.db.scalar(select(Repository.id).where(Repository.url == url)):
         errors.append(ctx.t.gettext("This repository is already in the list."))
+    fingerprint = ctx.form.get("fingerprint").strip().lower()
+    confirmed = ctx.form.bool("confirm")
+    if not errors and not (_HEX64.match(fingerprint) and confirmed):
+        if fingerprint and not confirmed:
+            errors.append(ctx.t.gettext("Confirm that you checked the keyring fingerprint."))
+        try:
+            with RepositoryClient() as client:
+                keyring = client.download(url + KEYRING, max_bytes=MAX_KEYRING_BYTES)
+        except RepositoryError as exc:
+            errors.append(ctx.t.gettext("The operation failed: {reason}", reason=str(exc)))
+        else:
+            preview = {
+                "url": url,
+                "priority": priority,
+                "sha256": hashlib.sha256(keyring).hexdigest(),
+            }
+            return _page(ctx, tab="repositories", errors=errors, preview=preview)
     if errors:
         return _page(ctx, tab="repositories", errors=errors, status_code=400)
     repository = Repository(
         url=url,
         kind=RepositoryKind.SIGNED,
         keyring_fingerprint=fingerprint,
-        priority=max(-100, min(priority, 100)),
+        priority=priority,
         enabled=True,
     )
     ctx.db.add(repository)
@@ -584,14 +736,37 @@ def add_repository(ctx: CtxDep) -> Response:
         "repository.added",
         actor=ctx.actor,
         target=url,
-        details={"fingerprint": fingerprint, "priority": repository.priority},
+        details={"fingerprint": fingerprint, "priority": priority, "confirmed": True},
     )
     ctx.db.commit()
     try:
+        # The keyring is downloaded again and must still match the confirmed pin.
         refresh_repository(ctx.db, ctx.settings, repository, actor=ctx.actor)
     except (RepositoryError, SignatureError) as exc:
         return _failed(ctx, "repositories", exc)
     return ctx.redirect("/modules?tab=repositories&msg=repository_added")
+
+
+@router.post("/modules/repositories/{repository_id}/priority")
+def save_priority(ctx: CtxDep, repository_id: int) -> Response:
+    """WM-14: the highest priority wins when several repositories offer a module."""
+    require_reauth(ctx, "/modules?tab=repositories")
+    repository = _repository(ctx, repository_id)
+    try:
+        priority = max(-100, min(int(ctx.form.get("priority")), 100))
+    except ValueError:
+        raise HTTPException(status_code=400) from None
+    previous, repository.priority = repository.priority, priority
+    audit.record(
+        ctx.db,
+        "repository.priority",
+        actor=ctx.actor,
+        target=repository.url,
+        details={"from": previous, "to": priority},
+    )
+    update_module_states(ctx.db)
+    ctx.db.commit()
+    return ctx.redirect("/modules?tab=repositories&msg=repository_saved")
 
 
 def _repository(ctx: Ctx, repository_id: int) -> Repository:

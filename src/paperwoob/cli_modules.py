@@ -120,6 +120,8 @@ def cmd_module_update(_args: argparse.Namespace) -> int:
         out(f"not updated: {name} {installed} -> {offered} ({policy})")
     for warning in report.warnings:
         out(f"warning: {warning}")
+    if report.relaunch:
+        out(f"synchronise again: {', '.join(report.relaunch)}")
     for error in report.errors:
         out(f"error: {error}")
     if not report.updated and not report.pending and not report.errors:

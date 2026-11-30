@@ -25,10 +25,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from paperwoob import audit, settings_store
+from paperwoob.accounts import SECRET_MODE_ASK
 from paperwoob.config import Settings, UpdatePolicy
 from paperwoob.db.models import Account, Module, Repository
 from paperwoob.db.types import utcnow
-from paperwoob.enums import ModuleEventKind, ModuleStatus, ModuleUpdatePolicy, RepositoryKind
+from paperwoob.enums import (
+    AccountStatus,
+    ModuleEventKind,
+    ModuleStatus,
+    ModuleUpdatePolicy,
+    RepositoryKind,
+)
 from paperwoob.module_paths import installed_modules_dir
 from paperwoob.modules.catalogue import (
     ensure_official_repository,
@@ -291,6 +298,28 @@ def remove_module(session: Session, settings: Settings, name: str, *, actor: str
     shutil.rmtree(paths.archives / name, ignore_errors=True)
 
 
+def accounts_to_relaunch(session: Session, modules: list[str]) -> list[str]:
+    """WM-25: accounts whose module failed or was altered, once it changed.
+
+    Accounts asking for a secret at each connection are left out: they can
+    only run when somebody types it.
+    """
+    names = set(modules)
+    if not names:
+        return []
+    found = []
+    for account in session.scalars(
+        select(Account).where(Account.module.in_(names), Account.enabled.is_(True))
+    ):
+        asks = any(mode == SECRET_MODE_ASK for mode in (account.secret_modes or {}).values())
+        if (
+            account.status in {AccountStatus.MODULE_ERROR, AccountStatus.MODULE_TAMPERED}
+            and not asks
+        ):
+            found.append(account.name)
+    return sorted(found)
+
+
 # --------------------------------------------------------------------------- updates
 
 
@@ -304,6 +333,8 @@ class UpdateReport:
     warnings: list[str] = field(default_factory=list)
     #: ``{account: reasons}`` of the accounts moved to ``config_review`` (WM-34).
     reviews: dict[str, list[str]] = field(default_factory=dict)
+    #: Accounts to run again because their module was failing (WM-25).
+    relaunch: list[str] = field(default_factory=list)
     skipped: bool = False
 
 
@@ -373,4 +404,5 @@ def update_modules(
                     report.warnings.append(f"{name}: parameters could not be read ({exc})")
                     continue
                 report.reviews.update(review.accounts)
+    report.relaunch = accounts_to_relaunch(session, [result.name for result in report.updated])
     return report

@@ -13,10 +13,12 @@ from starlette.responses import Response
 
 from paperwoob import settings_store
 from paperwoob.accounts import AccountService
-from paperwoob.db.models import Account, Document, Run
-from paperwoob.enums import AccountStatus, DocumentStatus, RunMode
+from paperwoob.db.models import Account, Document, Module, Run
+from paperwoob.enums import AccountStatus, DocumentStatus, ModuleStatus, RunMode
 from paperwoob.hardening import is_linux
 from paperwoob.messages import N_
+from paperwoob.modules.catalogue import KEYRING_ALERT
+from paperwoob.modules.integrity import TAMPERED_ALERT
 from paperwoob.sandbox.landlock import abi_version
 from paperwoob.sync.engine import PAPERLESS_ALERT
 from paperwoob.web import paperless_ui, workers
@@ -99,6 +101,27 @@ def _notice(ctx: Ctx, accounts: list[Account]) -> Notice | None:
             str(alert.get("message") or ""),
             "/settings#paperless",
             _("Check the connection"),
+            None,
+        )
+    # WM-26 and WM-10: altered modules, refused keyring.
+    if settings_store.get_alert(ctx.db, TAMPERED_ALERT):
+        return Notice(
+            _("A woob module was altered"),
+            _("Its files no longer match the signed version: no synchronisation uses it."),
+            "/modules",
+            _("Repair the modules"),
+            None,
+        )
+    keyring = settings_store.get_alert(ctx.db, KEYRING_ALERT)
+    if keyring:
+        return Notice(
+            _("A woob repository presented another keyring"),
+            _(
+                "Its index and modules are refused: {repository}",
+                repository=keyring.get("kind", ""),
+            ),
+            "/modules?tab=repositories",
+            _("See the repositories"),
             None,
         )
     for status in _PRIORITY:
@@ -187,6 +210,14 @@ def dashboard(ctx: CtxDep) -> Response:
         paperless_base=paperless_ui.public_base(ctx),
         doc_link=paperless_ui.document_link,
         modules=workers.installed_modules(ctx.settings),
+        module_updates=int(
+            ctx.db.scalar(
+                select(func.count())
+                .select_from(Module)
+                .where(Module.status == ModuleStatus.UPDATE_AVAILABLE)
+            )
+            or 0
+        ),
         schedule=ctx.settings.schedule,
         landlock_abi=abi,
         last_run=last_run,

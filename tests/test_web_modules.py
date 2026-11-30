@@ -15,12 +15,13 @@ from module_repo import FakeRepository, FakeVerifier
 from paperwoob.config import Settings, load_settings
 from paperwoob.db.engine import create_db_engine
 from paperwoob.db.migrate import upgrade_to_head
-from paperwoob.db.models import AuditLog, Module, Repository, WebSession
+from paperwoob.db.models import Account, AuditLog, Module, Repository, WebSession
 from paperwoob.enums import ModuleStatus, ModuleUpdatePolicy
 from paperwoob.module_paths import installed_modules_dir
 from paperwoob.modules import gpg
 from paperwoob.storage import prepare_data_dir
 from paperwoob.web.app import create_app
+from paperwoob.web.routes.modules_pages import fingerprint_groups
 from web_helpers import Browser, strong_password
 
 OFFICIAL = "https://updates.woob.tech/3/main/"
@@ -100,7 +101,7 @@ def test_catalogue_install_update_freeze_rollback(web: Web) -> None:
     assert "Signature verified with the expected keyring" in checked.text
     catalogue = ui.get("/modules?tab=catalogue").text
     assert "bouygues" in catalogue and ">paste<" not in catalogue  # documents only
-    assert "Needs another woob" in catalogue  # future: woob_spec ~=4.0
+    assert "Needs a newer image" in catalogue  # future: woob_spec ~=4.0
     assert ">paste<" in ui.get("/modules?tab=catalogue&all=1").text
     assert "bouygues" not in ui.get("/modules?tab=catalogue&q=zzz").text
 
@@ -196,16 +197,22 @@ def test_third_party_repositories(web: Web) -> None:
     other.add("extra", OLD)
     web.router.route(host="other.example").mock(side_effect=other.handle)
     page = ui.get("/modules?tab=repositories")
-    assert OFFICIAL in page.text and "Add the repository" in page.text
-    bad = ui.post(
-        "/modules/repositories", {"url": "http://other.example/woob/", "fingerprint": "abc"}
+    assert OFFICIAL in page.text and "Check its keyring" in page.text
+    bad = ui.post("/modules/repositories", {"url": "http://other.example/woob/"})
+    assert bad.status_code == 400 and "https:// address" in bad.text
+
+    # WM-12: the presented keyring is shown, then pinned on explicit confirmation.
+    preview = ui.post("/modules/repositories", {"url": other.base, "priority": "20"})
+    assert preview.status_code == 200
+    assert " ".join(fingerprint_groups(other.pin)[:2]) in preview.text
+    assert "I checked this fingerprint" in preview.text
+    unconfirmed = ui.post(
+        "/modules/repositories", {"url": other.base, "priority": "20", "fingerprint": other.pin}
     )
-    assert bad.status_code == 400
-    assert "https:// address" in bad.text and "64 hexadecimal" in bad.text
-    ui.get("/modules?tab=repositories")
+    assert "Confirm that you checked" in unconfirmed.text
     added = ui.post(
         "/modules/repositories",
-        {"url": other.base, "fingerprint": other.pin, "priority": "20"},
+        {"url": other.base, "priority": "20", "fingerprint": other.pin, "confirm": "on"},
     )
     assert added.headers["location"] == "/modules?tab=repositories&msg=repository_added"
     assert "extra" in ui.get("/modules?tab=catalogue&all=1").text
@@ -214,6 +221,17 @@ def test_third_party_repositories(web: Web) -> None:
         assert (repo.priority, repo.keyring_fingerprint) == (20, other.pin)
         assert db.scalar(select(AuditLog).where(AuditLog.event == "repository.added"))
         repo_id = repo.id
+
+    # WM-11, WM-14: type, module count, editable priority.
+    tab = ui.get("/modules?tab=repositories").text
+    assert "Signed" in tab and f'id="prio-{repo_id}"' in tab
+    saved = ui.post(f"/modules/repositories/{repo_id}/priority", {"priority": "-5"})
+    assert saved.headers["location"].endswith("msg=repository_saved")
+    with Session(web.engine) as db:
+        assert db.get(Repository, repo_id).priority == -5  # type: ignore[union-attr]
+
+    # A keyring changed after the confirmation is refused.
+    other.keyring = b"another keyring"
     ui.get("/modules?tab=repositories")
     removed = ui.post(f"/modules/repositories/{repo_id}/remove")
     assert removed.headers["location"].endswith("msg=repository_removed")
@@ -237,3 +255,129 @@ def test_environment_locks_what_it_sets(locked_web: Web) -> None:
     tab = ui.get("/modules?tab=repositories").text
     assert "Third-party repositories are disabled" in tab
     assert ui.post("/modules/repositories", {"url": OFFICIAL}).status_code == 403
+
+
+def test_updates_wait_for_running_workers_and_failing_accounts_run_again(web: Web) -> None:
+    from paperwoob.accounts import AccountService
+    from paperwoob.enums import AccountStatus
+    from paperwoob.modules.integrity import modules_in_use
+    from paperwoob.modules.management import accounts_to_relaunch
+    from paperwoob.vault import Vault
+
+    ui = web.ui
+    ui.post("/modules/check")
+    ui.post("/modules/bouygues/install")
+    with Session(web.engine) as db:
+        service = AccountService(db, Vault(web.settings.secret_keys))
+        broken = service.create("Broken", "bouygues", {"login": "x"})
+        asking = service.create("Asking", "bouygues", {}, {"password": "ask"})
+        broken.status = asking.status = AccountStatus.MODULE_ERROR
+        db.commit()
+        assert accounts_to_relaunch(db, ["bouygues"]) == ["Broken"]
+    web.repo.add("bouygues", NEW, marker="v2")
+    web.repo.update += 1
+    ui.post("/modules/check")
+    ui.get("/modules")
+    # WM-25: a worker using the modules (here held by hand) blocks the update.
+    with Session(web.engine) as db, modules_in_use(web.settings, "bouygues", session=db):
+        busy = ui.post("/modules/bouygues/update")
+    assert busy.status_code == 409 and "using the modules" in busy.text
+    assert _module(web).installed_version == OLD
+    ui.get("/modules")
+    assert ui.post("/modules/bouygues/update").headers["location"].endswith("msg=updated")
+
+
+def test_alterations_and_refused_keyrings_raise_alerts(web: Web) -> None:
+    from paperwoob.accounts import AccountService
+    from paperwoob.enums import AccountStatus
+    from paperwoob.vault import Vault
+
+    ui = web.ui
+    ui.post("/modules/check")
+    ui.post("/modules/bouygues/install")
+    with Session(web.engine) as db:
+        AccountService(db, Vault(web.settings.secret_keys)).create("Mobile", "bouygues", {})
+        db.commit()
+    (installed_modules_dir(web.settings) / "bouygues" / "module.py").write_text("# altered\n")
+    ui.get("/modules")
+    with Session(web.engine) as db:
+        account = db.scalars(select(Account).where(Account.name == "Mobile")).one()
+        assert account.status is AccountStatus.MODULE_TAMPERED  # WM-26: at once
+    dashboard = ui.get("/").text
+    assert "A woob module was altered" in dashboard and "Repair the modules" in dashboard
+    assert "Reinstall from the repository" in ui.get("/modules/bouygues").text
+    ui.post("/modules/bouygues/restore")
+    ui.get("/modules")
+    assert "A woob module was altered" not in ui.get("/").text
+
+    web.repo.keyring = b"replaced keyring"
+    ui.post("/modules/check")
+    dashboard = ui.get("/").text
+    assert "presented another keyring" in dashboard and OFFICIAL in dashboard
+    assert 'class="dot dot-alert"' in dashboard
+
+
+def test_account_creation_installs_its_module(web: Web) -> None:
+    ui = web.ui
+    ui.post("/modules/check")
+    chooser = ui.get("/accounts/new").text
+    assert "their module is installed when you choose them" in chooser
+    assert 'value="bouygues"' in chooser and 'value="paste"' not in chooser
+    page = ui.get("/accounts/new?module=bouygues")
+    assert "Install the module bouygues" in page.text
+    done = ui.post("/modules/bouygues/install", {"next": "/accounts/new?module=bouygues"})
+    assert done.headers["location"] == "/accounts/new?module=bouygues"
+    assert _module(web).installed_version == OLD
+    # Any other "next" is ignored.
+    other = ui.post("/modules/bouygues/install", {"next": "https://evil.example/"})
+    assert other.headers["location"] == "/modules/bouygues?msg=installed"
+
+
+def test_catalogue_statuses_icons_and_dashboard_count(web: Web) -> None:
+    import zlib
+
+    ui = web.ui
+    ui.post("/modules/check")
+    ui.post("/modules/bouygues/install")
+    web.repo.add("bouygues", NEW, marker="v2")
+    web.repo.update += 1
+    ui.post("/modules/check")
+    catalogue = ui.get("/modules?tab=catalogue").text
+    assert "Update available" in catalogue and "Needs a newer image" in catalogue
+    assert "Not installed" in ui.get("/modules?tab=catalogue&all=1").text
+    assert "1 update available" in ui.get("/").text
+
+    def png(width: int) -> bytes:
+        ihdr = width.to_bytes(4, "big") + (16).to_bytes(4, "big") + b"\x08\x06\x00\x00\x00"
+        chunk = b"IHDR" + ihdr
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + len(ihdr).to_bytes(4, "big")
+            + chunk
+            + zlib.crc32(chunk).to_bytes(4, "big")
+        )
+
+    web.repo.signatures["bouygues.png"] = png(16)
+    web.repo.signatures["future.png"] = png(4096)  # too large: refused
+    web.repo.signatures["paste.png"] = b"<svg onload=alert(1)>"
+    icon = ui.get("/modules/bouygues/icon")
+    assert icon.status_code == 200
+    assert icon.headers["content-type"] == "image/png"
+    assert icon.headers["x-content-type-options"] == "nosniff"
+    assert ui.get("/modules/future/icon").status_code == 404
+    assert ui.get("/modules/paste/icon").status_code == 404
+    assert ui.get("/modules/unknown/icon").status_code == 404
+
+
+@pytest.fixture
+def unsigned_web(
+    base_env: dict[str, str], monkeypatch: pytest.MonkeyPatch, totp_clock: TotpClock
+) -> Iterator[Web]:
+    yield from _make(
+        base_env, monkeypatch, totp_clock, {"PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES": "true"}
+    )
+
+
+def test_unsigned_modules_keep_a_permanent_warning(unsigned_web: Web) -> None:
+    for path in ("/", "/modules", "/accounts", "/settings"):
+        assert "Unsigned woob modules are allowed" in unsigned_web.ui.get(path).text, path

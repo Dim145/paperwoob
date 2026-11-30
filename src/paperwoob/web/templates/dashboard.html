@@ -130,7 +130,7 @@
         </div>
         <div class="fact">
           <dt>{{ _("woob modules") }}</dt>
-          <dd>{{ ngettext("{count} module installed", "{count} modules installed", modules|length) }}</dd>
+          <dd>{{ ngettext("{count} module installed", "{count} modules installed", modules|length) }}{% if module_updates %}, <strong>{{ ngettext("{count} update available", "{count} updates available", module_updates) }}</strong>{% endif %}</dd>
           <dd><a class="t-small" href="/modules">{{ _("See the modules") }}</a></dd>
         </div>
         <div class="fact">

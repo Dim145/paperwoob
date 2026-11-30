@@ -1,0 +1,21 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Add an account") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <a class="back-link" href="/accounts/new">{{ m.icon_back() }}{{ _("Add an account") }}</a>
+  <h1 class="t-title">{{ _("Install the module {module}", module=offer.entry.name) }}</h1>
+  <p class="t-summary">{{ offer.entry.description }}</p>
+</div>
+<div class="card"><div class="card-body">
+  <form class="form" method="post" action="/modules/{{ offer.entry.name }}/install">
+    {{ m.csrf() }}
+    <input type="hidden" name="next" value="/accounts/new?module={{ offer.entry.name }}">
+    <p>{{ _("This website needs its woob module. It is downloaded from {repository}, with the modules it needs; their signatures and files are verified before anything runs.", repository=offer.repository.url) }}</p>
+    <div class="actions">
+      <button class="btn" type="submit">{{ _("Install and continue") }}</button>
+      <a class="btn btn-secondary" href="/accounts/new">{{ _("Choose another website") }}</a>
+    </div>
+  </form>
+</div></div>
+{% endblock %}
