@@ -75,10 +75,15 @@ def is_sensitive_name(name: str) -> bool:
     return any(segment in _SENSITIVE_SEGMENTS for segment in _SEGMENT_SPLIT.split(lowered))
 
 
-def _mask_key_value(match: re.Match[str]) -> str:
+def _mask_key_value(match: re.Match[str], depth: int = 0) -> str:
     if is_sensitive_name(match.group(1)):
         return f"{match.group(1)}{match.group(2)}{MASK}"
-    return match.group(0)
+    # ``logger: password=x``: the value of a harmless key may hold a sensitive
+    # pair. Bounded depth: hostile input cannot exhaust the stack.
+    value = match.group(3)
+    if depth < 4:
+        value = _KEY_VALUE.sub(lambda inner: _mask_key_value(inner, depth + 1), value)
+    return f"{match.group(1)}{match.group(2)}{value}"
 
 
 def _mask_json_pair(match: re.Match[str]) -> str:

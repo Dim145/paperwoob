@@ -83,7 +83,7 @@ design tokens).
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
-| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (steps 1–5 done 2026-11-30) |
+| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (steps 1–6 done 2026-11-30) |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
@@ -170,7 +170,11 @@ The maintainer asked for one step at a time, with a pause after each.
    `config_review`. `modules/parameters.py` (migration 0004:
    `modules.config_fields`); run by the CLI after install, update,
    rollback and restore, and by `update_modules(vault=...)` (J5 scheduler).
-6. Diagnostics mode (section 4.7), re-authenticated, one-time archive.
+6. **Done (2026-11-30).** Diagnostics mode (section 4.7), re-authenticated,
+   one-time archive. `paperwoob.diagnostics`, `SyncEngine.sync(diagnostic=
+   True)`, `DiagnosticSink`; page `/accounts/<id>/diagnostic`; CLI
+   `paperwoob account diagnose`. Section 4.7 itself was not available: the
+   design below follows the plan line and WM-60, to check against the spec.
 7. Modules page per Figma 8:114; third-party/unsigned repositories behind
    their flags and re-authentication (WM-12, WM-13).
 
@@ -227,6 +231,17 @@ setting. The existing `PAPERWOOB_WOOB_UPDATE_POLICY` and
   parameter is missing, or a parameter it sets was removed or changed.
   Synchronisations are not blocked (the module's own validation still runs
   in the worker); editing the account clears the review, as before.
+- Diagnostic runs are simulations (nothing downloaded or delivered, no
+  Paperless needed) with woob DEBUG logs and woob's own HAR capture
+  (`woob.tools.log.settings['responses_dirname']`, worker private dir).
+  Capture cleaning masks known secrets in raw/URL/JSON forms, cookies,
+  authorization headers and every name matching
+  pass/token/secret/session/otp/pin/code/key…, and drops binary bodies;
+  text bodies are kept (that is what module maintainers need), so the
+  archive contains personal data — stated on the page and in its README.
+  Archives live in memory only (2 at most, 15 minutes, one download);
+  starting and downloading need a re-authentication and are audited. DEBUG
+  lines never reach the service log or the stored run log.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

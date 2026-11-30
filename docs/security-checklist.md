@@ -56,6 +56,7 @@ Last review: milestone J2, 2026-11-29.
 | ES-32 | TLS always verified, private CA support | done | System trust store + optional CA bundle, no option to disable verification, redirects refused, environment proxies ignored for Paperless, plain-HTTP warning for non-local hosts (tests) |
 | ES-40 | Data minimisation in the database | done | Schema has no amount nor content columns; invoice amounts only travel to Paperless custom fields (test) |
 | ES-41 | Documents only in tmpfs, never in logs | done | Worker and transit directories in `/tmp`, removed right after upload or failure (tests) |
+| WM-60 | Debug output only in diagnostic mode | done | woob DEBUG logs and HTTP capture only in diagnostic runs (spec 4.7): started and downloaded after a re-authentication, the archive is cleaned (known secrets in raw/URL/JSON forms, cookies, auth headers, password/token/code-like names, binary bodies), kept in memory only, handed out once within 15 minutes, audited; DEBUG lines never reach the service log nor the run log. Text pages remain (personal data, stated on the page and in the archive README) |
 | ES-42 | Notifications without personal data | planned (J5) | |
 | ES-43 | Retention periods applied | partial | Settings validated (audit ≥ 30 days); purge jobs in J5 |
 | ES-50 | Only required outbound connections, no telemetry | done | No outbound connection exists yet |

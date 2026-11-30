@@ -12,7 +12,7 @@ import logging
 import shutil
 import tempfile
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -23,7 +23,8 @@ from sqlalchemy.orm import Session
 from paperwoob import settings_store
 from paperwoob.accounts import AccountService, backend_name
 from paperwoob.config import Settings
-from paperwoob.db.models import Account, Document, Run, Subscription
+from paperwoob.db.models import Account, Document, Module, Run, Subscription
+from paperwoob.diagnostics import build_archive, clean_har, secret_variants
 from paperwoob.enums import (
     AccountStatus,
     DocumentStatus,
@@ -34,7 +35,7 @@ from paperwoob.enums import (
     RunTrigger,
 )
 from paperwoob.logging_setup import redact
-from paperwoob.module_paths import ModuleNotInstalledError, module_dirs
+from paperwoob.module_paths import ModuleNotInstalledError, module_dirs, woob_core_version
 from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, verified_module_dir
 from paperwoob.paperless.client import PaperlessError, PaperlessRejected
 from paperwoob.providers.base import ProviderError, RemoteDocument, RemoteSubscription
@@ -104,10 +105,51 @@ class SyncReport:
     error: ProviderError | None = None
     planned: list[PlannedDocument] = field(default_factory=list)
     sandbox: dict[str, Any] = field(default_factory=dict)
+    #: Diagnostic runs only: the cleaned ZIP handed to the administrator once.
+    diagnostic_archive: bytes | None = field(default=None, repr=False)
+    diagnostic_files: dict[str, bytes] = field(default_factory=dict, repr=False)
+    worker_log: list[str] = field(default_factory=list, repr=False)
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _close_run(
+    session: Session,
+    account: Account,
+    run: Run,
+    report: SyncReport,
+    log: list[str],
+    *,
+    dry_run: bool,
+) -> None:
+    if not dry_run:
+        account.last_run_at = _now()
+    # EF-34: the simulation result stays readable in the run log.
+    log.extend(_planned_lines(report))
+    run.status = report.status
+    run.finished_at = _now()
+    run.counters = dict(report.counters)
+    run.log = redact("\n".join(log))[-_MAX_LOG:]
+    session.commit()
+
+
+def _planned_lines(report: SyncReport) -> list[str]:
+    lines = []
+    for planned in report.planned[:_MAX_PLANNED_IN_LOG]:
+        details = ", ".join(f"{k}={v}" for k, v in planned.details.items())
+        lines.append(
+            f"would import: [{planned.subscription}] {planned.date or '-'} "
+            f"{planned.label} ({planned.type or '?'}) {details}".rstrip()
+        )
+    return lines
+
+
+def _run_mode(*, dry_run: bool, diagnostic: bool) -> RunMode:
+    if diagnostic:
+        return RunMode.DIAGNOSTIC
+    return RunMode.DRY_RUN if dry_run else RunMode.NORMAL
 
 
 def status_after_error(kind: ErrorKind, previous: AccountStatus, consecutive: int) -> AccountStatus:
@@ -220,7 +262,11 @@ class SyncEngine:
         dry_run: bool = False,
         interaction_handler: InteractionHandler | None = None,
         asked_secrets: dict[str, str] | None = None,
+        diagnostic: bool = False,
     ) -> SyncReport:
+        """Run one account. ``diagnostic`` (spec 4.7): a simulation with woob DEBUG
+        logs and an HTTP capture, returned as a cleaned archive in the report."""
+        dry_run = dry_run or diagnostic
         with Session(self.engine, expire_on_commit=False) as session:
             accounts = AccountService(session, self.vault)
             account = accounts.get(account_name)
@@ -229,7 +275,7 @@ class SyncEngine:
             run = Run(
                 account_id=account.id,
                 trigger=trigger,
-                mode=RunMode.DRY_RUN if dry_run else RunMode.NORMAL,
+                mode=_run_mode(dry_run=dry_run, diagnostic=diagnostic),
                 status=RunStatus.RUNNING,
                 started_at=_now(),
             )
@@ -247,6 +293,7 @@ class SyncEngine:
                     dry_run=dry_run,
                     handler=interaction_handler,
                     asked=asked_secrets or {},
+                    diagnostic=diagnostic,
                 )
             except ProviderError as error:
                 report.error = error
@@ -289,21 +336,42 @@ class SyncEngine:
                 if getattr(self.sink, "uses_paperless", False) and not dry_run:
                     settings_store.clear_alert(session, PAPERLESS_ALERT)
             finally:
-                if not dry_run:
-                    account.last_run_at = _now()
-                # EF-34: the simulation result stays readable in the run log.
-                for planned in report.planned[:_MAX_PLANNED_IN_LOG]:
-                    details = ", ".join(f"{k}={v}" for k, v in planned.details.items())
-                    log.append(
-                        f"would import: [{planned.subscription}] {planned.date or '-'} "
-                        f"{planned.label} ({planned.type or '?'}) {details}".rstrip()
-                    )
-                run.status = report.status
-                run.finished_at = _now()
-                run.counters = dict(report.counters)
-                run.log = redact("\n".join(log))[-_MAX_LOG:]
-                session.commit()
+                _close_run(session, account, run, report, log, dry_run=dry_run)
+            if diagnostic:
+                report.diagnostic_archive = self._diagnostic_archive(
+                    session, account, report, run.log or ""
+                )
         return report
+
+    def _diagnostic_archive(
+        self, session: Session, account: Account, report: SyncReport, run_log: str
+    ) -> bytes | None:
+        module = session.get(Module, account.module)
+        error = report.error
+        summary = {
+            "account": account.name,
+            "module": account.module,
+            "module_version": module.installed_version if module else None,
+            "woob": woob_core_version(),
+            "status": report.status.value,
+            "error": {"kind": error.kind.value, "message": error.message} if error else None,
+            "counters": report.counters,
+            "sandbox": report.sandbox,
+        }
+        try:
+            return build_archive(
+                summary=summary,
+                run_log=run_log,
+                worker_log=report.worker_log,
+                files=report.diagnostic_files,
+                secrets=(),
+            )
+        except ValueError:
+            logger.warning("diagnostic archive of account %s too large", account.id)
+            return None
+        finally:
+            report.diagnostic_files = {}
+            report.worker_log = []
 
     # ------------------------------------------------------------------ steps
 
@@ -318,6 +386,7 @@ class SyncEngine:
         dry_run: bool,
         handler: InteractionHandler | None,
         asked: dict[str, str],
+        diagnostic: bool = False,
     ) -> None:
         try:
             modules_dir = verified_module_dir(
@@ -332,6 +401,10 @@ class SyncEngine:
         params = {**accounts.params(account), **asked}
         state = accounts.session_state(account)
         secrets = [v for v in (*params.values(), *_string_leaves(state)) if len(v) >= 6]
+        # Diagnostic captures mask every value the account or its session holds.
+        capture_secrets = (
+            secret_variants([*params.values(), *_string_leaves(state)]) if diagnostic else []
+        )
         counters = report.counters
         for key in (
             "subscriptions",
@@ -351,7 +424,7 @@ class SyncEngine:
 
         transit_dir = Path(tempfile.mkdtemp(prefix="pw-transit-", dir=self.options.tmp_root))
         worker = WorkerSession(
-            self.options,
+            replace(self.options, diagnostic=True) if diagnostic else self.options,
             modules_dir=modules_dir,
             label=f"account {account.id}",
             secrets=secrets,
@@ -392,9 +465,19 @@ class SyncEngine:
             # Saved in dry runs too: a 2FA completed during a simulation is not lost.
             accounts.save_session_state(account, worker.close())
         finally:
-            log.extend(worker.log_lines)
+            if not diagnostic:
+                log.extend(worker.log_lines)
             worker.stop()
             shutil.rmtree(transit_dir, ignore_errors=True)
+            if diagnostic:
+                # Cleaned here, while the secrets are known; DEBUG lines stay out
+                # of the run log stored in the database.
+                report.worker_log = [redact(line, capture_secrets) for line in worker.log_lines]
+                report.diagnostic_files = {
+                    name: clean_har(data, capture_secrets) if name.endswith(".har") else b""
+                    for name, data in worker.diagnostic_files.items()
+                }
+                log.append(f"diagnostic: {len(report.worker_log)} worker log lines captured")
         if not dry_run:
             # Follow Paperless consumption once the website session is closed.
             for key, value in self.sink.finish(session, account).items():

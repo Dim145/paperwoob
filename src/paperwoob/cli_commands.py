@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
 import unicodedata
 from collections.abc import Iterator
@@ -40,7 +41,7 @@ from paperwoob.paperless.client import PaperlessError
 from paperwoob.providers.base import ConfigField, FieldKind, ModuleInfo, ProviderError, Question
 from paperwoob.storage import StorageError, prepare_data_dir
 from paperwoob.sync.engine import SyncBusy, SyncEngine, SyncRefused, worker_options
-from paperwoob.sync.sinks import LocalDirectorySink, Sink
+from paperwoob.sync.sinks import DiagnosticSink, LocalDirectorySink, Sink
 from paperwoob.vault import Vault, VaultError
 from paperwoob.worker.client import InteractionHandler, WorkerSession
 
@@ -384,6 +385,49 @@ def cmd_sync(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_account_diagnose(args: argparse.Namespace) -> int:
+    """Spec 4.7: a simulation with woob DEBUG logs and a cleaned HTTP capture."""
+    output = Path(args.output)
+    try:
+        fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    except FileExistsError:
+        raise CliError(f"{output} already exists") from None
+    except OSError as exc:
+        raise CliError(f"cannot create {output} ({exc.strerror})") from None
+    try:
+        with context() as ctx:
+            with Session(ctx.engine) as session:
+                asked = _asked_secrets(AccountService(session, ctx.vault), args.name)
+            try:
+                report = SyncEngine(
+                    ctx.settings,
+                    ctx.engine,
+                    ctx.vault,
+                    DiagnosticSink(),
+                    extra_module_dirs=_extra_dirs(args),
+                ).sync(
+                    args.name,
+                    diagnostic=True,
+                    interaction_handler=None if args.non_interactive else interaction_prompt,
+                    asked_secrets=asked,
+                )
+            except (SyncBusy, SyncRefused, UnsignedModulesRefused) as exc:
+                raise CliError(str(exc)) from exc
+        if report.diagnostic_archive is None:
+            raise CliError("the diagnostic archive could not be built (see the service logs)")
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(report.diagnostic_archive)
+    except BaseException:
+        if fd != -1:
+            os.close(fd)
+        output.unlink(missing_ok=True)
+        raise
+    out(f"Run #{report.run_id}: {report.status.value}; archive written to {output}")
+    out("It contains personal data shown by the website: read it before sharing it.")
+    return 0
+
+
 def cmd_rotate_key(_args: argparse.Namespace) -> int:
     from paperwoob.rotation import rotate, stale_ciphertexts  # noqa: PLC0415
 
@@ -458,6 +502,17 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     check = account_cmds.add_parser("check", parents=[modules_dir], help="test the credentials")
     check.add_argument("name")
     check.set_defaults(func=cmd_account_check)
+    diagnose = account_cmds.add_parser(
+        "diagnose",
+        parents=[modules_dir],
+        help="simulate with woob debug logs and an HTTP capture, written to a ZIP archive",
+    )
+    diagnose.add_argument("name")
+    diagnose.add_argument("--output", required=True, help="archive to create (mode 600)")
+    diagnose.add_argument(
+        "--non-interactive", action="store_true", help="fail instead of asking for 2FA"
+    )
+    diagnose.set_defaults(func=cmd_account_diagnose)
 
     sync = commands.add_parser(
         "sync", parents=[modules_dir], help="synchronise an account to Paperless (or a directory)"

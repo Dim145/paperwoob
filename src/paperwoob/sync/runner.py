@@ -20,12 +20,13 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from paperwoob.config import Settings
+from paperwoob.diagnostics import DiagnosticStore
 from paperwoob.enums import RunTrigger
 from paperwoob.paperless.client import PaperlessClient
 from paperwoob.paperless.target import resolve_target
 from paperwoob.sync.engine import SyncBusy, SyncEngine, SyncRefused
 from paperwoob.sync.paperless_sink import PaperlessSink
-from paperwoob.sync.sinks import Sink
+from paperwoob.sync.sinks import DiagnosticSink, Sink
 from paperwoob.vault import Vault
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,8 @@ class SyncRunner:
         )
         self._lock = threading.Lock()
         self._queued: set[str] = set()
+        #: Diagnostic archives waiting for their single download (spec 4.7).
+        self.diagnostics = DiagnosticStore()
 
     def _paperless_sink(self, stack: ExitStack) -> Sink:
         with Session(self.engine) as session:
@@ -76,15 +79,18 @@ class SyncRunner:
         dry_run: bool = False,
         trigger: RunTrigger = RunTrigger.MANUAL,
         asked_secrets: dict[str, str] | None = None,
+        diagnostic: bool = False,
     ) -> Future[None] | None:
         """Queue a run; returns None when this account is already queued."""
         with self._lock:
             if account_name in self._queued:
                 return None
             self._queued.add(account_name)
+        if diagnostic:
+            self.diagnostics.discard(account_name)
         try:
             return self._pool.submit(
-                self._run, account_name, dry_run, trigger, dict(asked_secrets or {})
+                self._run, account_name, dry_run, trigger, dict(asked_secrets or {}), diagnostic
             )
         except RuntimeError:  # pool shut down
             with self._lock:
@@ -92,17 +98,28 @@ class SyncRunner:
             return None
 
     def _run(
-        self, account_name: str, dry_run: bool, trigger: RunTrigger, asked: dict[str, str]
+        self,
+        account_name: str,
+        dry_run: bool,
+        trigger: RunTrigger,
+        asked: dict[str, str],
+        diagnostic: bool = False,
     ) -> None:
         try:
             with ExitStack() as stack:
-                engine = SyncEngine(
-                    self.settings, self.engine, self.vault, self.sink_factory(stack)
-                )
+                sink = DiagnosticSink() if diagnostic else self.sink_factory(stack)
+                engine = SyncEngine(self.settings, self.engine, self.vault, sink)
                 report = engine.sync(
-                    account_name, trigger=trigger, dry_run=dry_run, asked_secrets=asked
+                    account_name,
+                    trigger=trigger,
+                    dry_run=dry_run,
+                    asked_secrets=asked,
+                    diagnostic=diagnostic,
                 )
                 logger.info("run #%d finished: %s", report.run_id, report.status.value)
+                if report.diagnostic_archive is not None:
+                    self.diagnostics.put(account_name, report.diagnostic_archive)
+                    report.diagnostic_archive = None
         except (SyncBusy, SyncRefused, NotConfigured) as exc:
             logger.warning("synchronisation not started: %s", exc)
         except Exception:

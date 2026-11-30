@@ -1,0 +1,248 @@
+"""J4 step 6: diagnostic runs and their cleaned archive (spec 4.7, WM-60)."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import threading
+import zipfile
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from paperwoob.accounts import AccountService
+from paperwoob.config import load_settings
+from paperwoob.db.engine import create_db_engine
+from paperwoob.db.migrate import upgrade_to_head
+from paperwoob.db.models import Run
+from paperwoob.diagnostics import (
+    DiagnosticStore,
+    build_archive,
+    clean_har,
+    secret_variants,
+)
+from paperwoob.enums import RunMode, RunStatus
+from paperwoob.logging_setup import MASK
+from paperwoob.sync.engine import SyncEngine
+from paperwoob.sync.sinks import DiagnosticSink
+from paperwoob.vault import Vault
+
+SECRET = "s3cr@t pass"
+
+
+def _entry(request: dict[str, object], response: dict[str, object]) -> dict[str, object]:
+    return {"startedDateTime": "2026-11-30T00:00:00Z", "request": request, "response": response}
+
+
+def _har(*entries: dict[str, object]) -> bytes:
+    return json.dumps({"log": {"version": "1.2", "entries": list(entries)}}).encode()
+
+
+def _b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+def test_secret_variants_cover_encodings() -> None:
+    variants = secret_variants([SECRET, "abc"])
+    assert {SECRET, "s3cr%40t%20pass", "s3cr%40t+pass"} <= set(variants)
+    assert "abc" not in variants  # too short to mask by value
+
+
+def test_har_is_cleaned() -> None:
+    har = _har(
+        _entry(
+            {
+                "method": "POST",
+                "url": "https://site.example/login?session_id=abc123&page=2",
+                "headers": [
+                    {"name": "Cookie", "value": "sid=xyz"},
+                    {"name": "Authorization", "value": "Bearer tok"},
+                    {"name": "Accept", "value": "text/html"},
+                ],
+                "queryString": [{"name": "session_id", "value": "abc123"}],
+                "cookies": [{"name": "sid", "value": "xyz"}],
+                "postData": {
+                    "mimeType": "application/x-www-form-urlencoded",
+                    "text": "login=jane&password=s3cr%40t+pass&remember=1",
+                    "params": [
+                        {"name": "login", "value": "jane"},
+                        {"name": "password", "value": SECRET},
+                    ],
+                },
+            },
+            {
+                "status": 200,
+                "headers": [{"name": "Set-Cookie", "value": "sid=new"}],
+                "content": {
+                    "mimeType": "text/html; charset=utf-8",
+                    "encoding": "base64",
+                    "text": _b64(f"<p>Hello Jane, your password is {SECRET}</p>"),
+                },
+            },
+        ),
+        _entry(
+            {
+                "method": "POST",
+                "url": "https://site.example/api",
+                "headers": [],
+                "postData": {
+                    "mimeType": "application/json",
+                    "text": json.dumps({"user": "jane", "otp_code": "123456"}),
+                },
+            },
+            {
+                "status": 200,
+                "headers": [],
+                "content": {
+                    "mimeType": "application/json",
+                    "encoding": "base64",
+                    "text": _b64(json.dumps({"access_token": "eyJ.x.y", "name": "Jane"})),
+                },
+            },
+        ),
+        _entry(
+            {"method": "GET", "url": "https://site.example/invoice.pdf", "headers": []},
+            {
+                "status": 200,
+                "headers": [],
+                "content": {
+                    "mimeType": "application/pdf",
+                    "encoding": "base64",
+                    "text": _b64("%PDF-1.4 invoice of Jane"),
+                },
+            },
+        ),
+    )
+    cleaned = clean_har(har, [SECRET])
+    text = cleaned.decode()
+    assert SECRET not in text and "s3cr%40t" not in text
+    for leaked in ("xyz", "Bearer tok", "abc123", "sid=new", "123456", "eyJ.x.y", "%PDF"):
+        assert leaked not in text, leaked
+    log = json.loads(text)["log"]
+    first, second, third = log["entries"]
+    assert first["request"]["url"] == f"https://site.example/login?session_id={MASK}&page=2"
+    assert {"name": "Accept", "value": "text/html"} in first["request"]["headers"]
+    assert "Hello Jane" in first["response"]["content"]["text"]  # pages stay readable
+    assert "encoding" not in first["response"]["content"]
+    assert json.loads(second["response"]["content"]["text"])["name"] == "Jane"
+    assert "binary content removed" in third["response"]["content"]["comment"]
+
+
+@pytest.mark.parametrize("data", [b"not json", b"[1, 2]", b"x" * 10])
+def test_unreadable_captures_are_dropped(data: bytes) -> None:
+    result = json.loads(clean_har(data, []))
+    assert "entries" not in json.dumps(result) or result["log"]["entries"] == []
+
+
+def test_archive_contents() -> None:
+    archive = build_archive(
+        summary={"module": "fake", "status": "succeeded"},
+        run_log=f"line with {SECRET}",
+        worker_log=["DEBUG woob: password=hunter22", "INFO fine"],
+        files={"fake/bundle.har": clean_har(_har(), [])},
+        secrets=[SECRET],
+    )
+    with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+        names = set(zipped.namelist())
+        assert {"README.txt", "summary.json", "run.log", "worker.log"} <= names
+        assert any(name.startswith("har/") for name in names)
+        assert SECRET not in zipped.read("run.log").decode()
+        assert "hunter22" not in zipped.read("worker.log").decode()
+        assert json.loads(zipped.read("summary.json"))["module"] == "fake"
+        assert "personal data" in zipped.read("README.txt").decode()
+
+
+def test_store_hands_an_archive_out_once() -> None:
+    store = DiagnosticStore(ttl=60, max_items=2)
+    store.put("a", b"A")
+    assert store.ready("a") is not None
+    assert store.take("a") == b"A"
+    assert store.take("a") is None and store.ready("a") is None
+    store.put("a", b"A")
+    store.put("b", b"B")
+    store.put("c", b"C")  # the oldest is dropped: memory stays bounded
+    assert store.ready("a") is None and store.take("c") == b"C"
+    expired = DiagnosticStore(ttl=0)
+    expired.put("a", b"A")
+    assert expired.take("a") is None
+
+
+# --------------------------------------------------------------------------- real worker
+
+
+class _Site(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length).decode()
+        page = f"<html><body>Welcome! You sent: {body}</body></html>".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Set-Cookie", "session=very-secret-cookie")
+        self.send_header("Content-Length", str(len(page)))
+        self.end_headers()
+        self.wfile.write(page)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def site() -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Site)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/login"
+    server.shutdown()
+    server.server_close()
+
+
+def test_diagnostic_run_captures_and_cleans(
+    base_env: dict[str, str], fake_modules: Path, site: str
+) -> None:
+    # Landlock limits worker connections to ports 53/80/443: off for a local test site.
+    settings = load_settings(
+        {
+            **base_env,
+            "PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES": "true",
+            "PAPERWOOB_WORKER_SANDBOX": "off",
+        }
+    )
+    engine: Engine = create_db_engine(settings.database_path)
+    upgrade_to_head(engine)
+    vault = Vault(settings.secret_keys)
+    login = "diag-user"
+    try:
+        with Session(engine) as session:
+            AccountService(session, vault).create(
+                "Diag",
+                "paperwoob_fake",
+                {"login": login, "password": f"pw-{login}", "scenario": "http", "url": site},
+            )
+            session.commit()
+        report = SyncEngine(
+            settings, engine, vault, DiagnosticSink(), extra_module_dirs=[fake_modules]
+        ).sync("Diag", diagnostic=True)
+        assert report.status is RunStatus.SUCCEEDED, report.error
+        assert report.diagnostic_archive is not None
+        with zipfile.ZipFile(io.BytesIO(report.diagnostic_archive)) as zipped:
+            everything = "\n".join(
+                zipped.read(name).decode("utf-8", "replace") for name in zipped.namelist()
+            )
+            hars = [n for n in zipped.namelist() if n.startswith("har/")]
+        assert hars, "woob wrote no HTTP capture"
+        assert "Welcome! You sent:" in everything
+        assert f"pw-{login}" not in everything
+        assert "very-secret-cookie" not in everything
+        assert "DEBUG" in everything  # woob's debug log, diagnostic mode only
+        with Session(engine) as session:
+            run = session.scalars(select(Run)).one()
+            assert run.mode is RunMode.DIAGNOSTIC
+            assert "DEBUG" not in (run.log or "")
+            assert "diagnostic:" in (run.log or "")
+    finally:
+        engine.dispose()

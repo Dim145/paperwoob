@@ -158,3 +158,11 @@ def test_healthcheck_access_lines_are_dropped() -> None:
     assert access_filter.filter(_access_record("/healthz", 200)) is False
     assert access_filter.filter(_access_record("/healthz", 503)) is True
     assert access_filter.filter(_access_record("/accounts", 200)) is True
+
+
+def test_a_sensitive_pair_inside_a_harmless_value_is_masked() -> None:
+    from paperwoob.logging_setup import MASK, redact
+
+    assert redact("DEBUG woob: password=hunter22") == f"DEBUG woob: password={MASK}"
+    # Bounded nesting: hostile input cannot exhaust the stack.
+    assert redact("a:" * 3000 + "x")

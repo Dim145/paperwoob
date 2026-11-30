@@ -519,3 +519,58 @@ def test_synchronise_all(
     with Session(web_engine) as db:
         assert db.get(Account, first).last_run_at is not None  # type: ignore[union-attr]
         assert db.get(Account, second).last_run_at is None  # type: ignore[union-attr]
+
+
+# ---------------------------------------------------------- diagnostic (spec 4.7, ES-24)
+
+
+def test_diagnostic_needs_reauthentication_and_is_downloaded_once(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    runner: SyncRunner,
+    fake_login: str,
+) -> None:
+    import io
+    import zipfile
+
+    from paperwoob.db.models import WebSession
+
+    account_id = _account(web_engine, web_settings, "Operator", fake_login)
+    page = f"/accounts/{account_id}/diagnostic"
+    assert page in ui.get(f"/accounts/{account_id}").text
+    with Session(web_engine) as db:
+        for row in db.scalars(select(WebSession)):
+            row.reauth_at = None
+        db.commit()
+    first = ui.get(page)
+    assert first.headers["location"].startswith("/reauth")
+    assert ui.post(page, {}).headers["location"].startswith("/reauth")
+    ui.get(first.headers["location"])
+    ui.post("/reauth", {"password": ui.password, "next": page})  # type: ignore[attr-defined]
+
+    form = ui.get(page)
+    assert "personal data" in form.text and "Start the diagnostic" in form.text
+    started = ui.post(page, {})
+    assert started.headers["location"] == page + "?msg=diagnostic_started"
+    assert runner.wait_idle(60)
+
+    ready = ui.get(page)
+    assert "Download the archive" in ready.text
+    download = ui.post(page + "/download", {})
+    assert download.status_code == 200
+    assert download.headers["content-type"] == "application/zip"
+    assert download.headers["cache-control"] == "no-store"
+    assert "attachment;" in download.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        assert "summary.json" in archive.namelist()
+        assert ("pw-" + fake_login).encode() not in b"".join(
+            archive.read(name) for name in archive.namelist()
+        )
+    again = ui.post(page + "/download", {})
+    assert again.headers["location"] == page + "?msg=diagnostic_gone"
+    with Session(web_engine) as db:
+        events = {e for e in db.scalars(select(AuditLog.event))}
+        assert {"account.diagnostic_started", "account.diagnostic_downloaded"} <= events
+        run = db.scalars(select(Run).where(Run.account_id == account_id)).one()
+        assert run.mode.value == "diagnostic"

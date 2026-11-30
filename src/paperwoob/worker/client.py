@@ -44,6 +44,7 @@ from paperwoob.providers.base import (
     RemoteSubscription,
 )
 from paperwoob.worker.protocol import (
+    DIAGNOSTIC_DIR,
     Answer,
     Cancel,
     CheckCredentials,
@@ -78,6 +79,10 @@ logger = logging.getLogger("paperwoob.worker")
 MAX_DOCUMENT_SIZE: Final = 100 * 1024 * 1024
 #: Bounded memory for the captured stderr of one worker.
 _MAX_STDERR_LINES: Final = 2000
+_MAX_DIAGNOSTIC_LINES: Final = 50_000
+#: Bounded capture read back from a diagnostic worker.
+MAX_DIAGNOSTIC_FILES: Final = 64
+MAX_DIAGNOSTIC_BYTES: Final = 64 * 1024 * 1024
 _MAX_LINE: Final = 4000
 #: Questions accepted within one request; a worker asking more is killed.
 MAX_INTERACTIONS_PER_REQUEST: Final = 10
@@ -122,6 +127,8 @@ class WorkerOptions:
     log_level: str = "INFO"
     tmp_root: Path = field(default_factory=lambda: Path(tempfile.gettempdir()))
     max_file_size: int = MAX_DOCUMENT_SIZE
+    #: Diagnostic mode (WM-60): see :attr:`WorkerSession.diagnostic_files`.
+    diagnostic: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +177,37 @@ def _kill_group(process: subprocess.Popen[bytes]) -> None:
         os.killpg(process.pid, signal.SIGKILL)
     with contextlib.suppress(ProcessLookupError):
         process.kill()
+
+
+def collect_files(root: Path, suffix: str = "") -> dict[str, bytes]:
+    """Regular files below ``root`` named ``*suffix``, written by an untrusted
+    worker (bounded).
+
+    Links are never followed; the caller makes sure the writer has exited.
+    """
+    files: dict[str, bytes] = {}
+    total = 0
+    if root.is_symlink() or not root.is_dir():
+        return files
+    for current, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not (Path(current) / d).is_symlink())
+        for name in sorted(n for n in names if n.endswith(suffix)):
+            if len(files) >= MAX_DIAGNOSTIC_FILES:
+                return files
+            path = Path(current) / name
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            except OSError:
+                continue
+            with os.fdopen(fd, "rb") as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    continue
+                data = handle.read(MAX_DIAGNOSTIC_BYTES - total + 1)
+            if total + len(data) > MAX_DIAGNOSTIC_BYTES:
+                return files
+            total += len(data)
+            files[path.relative_to(root).as_posix()] = data
+    return files
 
 
 def _app_dir() -> str:
@@ -242,7 +280,11 @@ class WorkerSession:
         self.label = label
         self._secrets = [s for s in secrets if s and len(s) >= 4]
         self._handler = interaction_handler
-        self._stderr: deque[str] = deque(maxlen=_MAX_STDERR_LINES)
+        self._stderr: deque[str] = deque(
+            maxlen=_MAX_DIAGNOSTIC_LINES if options.diagnostic else _MAX_STDERR_LINES
+        )
+        #: Diagnostic mode: files captured by the worker, read once it has exited.
+        self.diagnostic_files: dict[str, bytes] = {}
         self._process: subprocess.Popen[bytes] | None = None
         self._private_dir: Path | None = None
         self._dir_fd: int | None = None
@@ -301,6 +343,7 @@ class WorkerSession:
                 sandbox=self.options.sandbox,  # type: ignore[arg-type]
                 connect_ports=ports,
                 log_level=self.options.log_level,  # type: ignore[arg-type]
+                diagnostic=self.options.diagnostic,
             ),
             Ready,
         )
@@ -337,6 +380,11 @@ class WorkerSession:
             os.close(self._dir_fd)
             self._dir_fd = None
         if self._private_dir is not None:
+            if self.options.diagnostic and process is not None:
+                # The worker and its descendants are dead: nothing changes any more.
+                self.diagnostic_files = collect_files(
+                    self._private_dir / DIAGNOSTIC_DIR, suffix=".har"
+                )
             shutil.rmtree(self._private_dir, ignore_errors=True)
             self._private_dir = None
 
@@ -355,7 +403,9 @@ class WorkerSession:
                 line = raw.decode("utf-8", "replace").rstrip("\r\n")[:_MAX_LINE]
                 line = redact(line, self._secrets)
                 self._stderr.append(line)
-                logger.info("[%s] %s", self.label, line)
+                if not self.options.diagnostic:
+                    # Diagnostic logs (HTTP details) only go to the archive.
+                    logger.info("[%s] %s", self.label, line)
 
     @property
     def log_lines(self) -> list[str]:

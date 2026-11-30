@@ -125,6 +125,24 @@ supported and reported as an action needed.
 unless a module overrides it. No external tool is needed or embedded; when no
 conversion exists, the original format is kept (EF-43 decides in J2).
 
+## HTTP capture for diagnostics (spec 4.7, WM-60) — verified in woob 3.7
+
+- `woob.tools.log.settings` is a process-wide `defaultdict(None)`. When
+  `settings['responses_dirname']` is set, `Module.create_browser()` passes
+  `responses_dirname=<that>/<_debug_dir or backend name>` to the browser
+  (`tools/backend.py`); otherwise only an absolute `_debug_dir` does (refused
+  by paperwoob).
+- With `responses_dirname`, the browser's `HARManager` writes
+  `<dir>/bundle.har` (HAR 1.2): request headers **including `Cookie`**,
+  cookies, query string, `postData` (form bodies with **passwords in clear**,
+  `params` for urlencoded forms), response headers (`Set-Cookie`) and bodies
+  in base64. The legacy one-file-per-response layout only exists with
+  `WOOB_USE_OBSOLETE_RESPONSES_DIR=1` (not set by paperwoob).
+- paperwoob sets the setting only in diagnostic workers, inside their
+  private work directory, reads the files after the worker has exited
+  (links never followed, bounded) and cleans them before building the
+  archive (`paperwoob.diagnostics`).
+
 ## Landlock under Docker (ES-14) — verified
 
 Docker's default seccomp profile allows the three Landlock syscalls: with

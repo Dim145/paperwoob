@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 import respx
@@ -62,3 +63,50 @@ def test_module_commands(
     official.keyring = b"replaced keyring"
     assert cli("module", "refresh") == 1
     assert "keyring refused" in capsys.readouterr().err
+
+
+def test_account_diagnose_writes_a_private_archive(
+    base_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    fake_modules: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import stat
+    import zipfile
+
+    env = {**base_env, "PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES": "true"}
+
+    def cli(*args: str) -> int:
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        return main(list(args))
+
+    from sqlalchemy.orm import Session as DbSession
+
+    from paperwoob.accounts import AccountService
+    from paperwoob.config import load_settings
+    from paperwoob.db.engine import create_db_engine
+    from paperwoob.db.migrate import upgrade_to_head
+    from paperwoob.vault import Vault
+
+    settings = load_settings(env)
+    engine = create_db_engine(settings.database_path)
+    upgrade_to_head(engine)
+    with DbSession(engine) as session:
+        AccountService(session, Vault(settings.secret_keys)).create(
+            "Diag", "paperwoob_fake", {"login": "cli-user", "password": "pw-cli-user"}
+        )
+        session.commit()
+    engine.dispose()
+
+    output = tmp_path / "diag.zip"
+    args = ("account", "diagnose", "Diag", "--modules-dir", str(fake_modules))
+    assert cli(*args, "--output", str(output), "--non-interactive") == 0
+    assert "personal data" in capsys.readouterr().out
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    with zipfile.ZipFile(output) as archive:
+        assert "summary.json" in archive.namelist()
+    # Never overwrites an existing file.
+    assert cli(*args, "--output", str(output), "--non-interactive") == 1
+    assert "already exists" in capsys.readouterr().err

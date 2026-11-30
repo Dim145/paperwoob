@@ -11,6 +11,7 @@ import time
 from datetime import date
 from decimal import Decimal
 
+from woob.browser import Browser
 from woob.capabilities.base import find_object
 from woob.capabilities.bill import Bill, CapDocument, Document, DocumentTypes, Subscription
 from woob.exceptions import (
@@ -39,6 +40,7 @@ SCENARIOS = (
     "html_document",
     "no_file",
     "hostile_labels",
+    "http",
 )
 
 HOSTILE = '<script>alert("pw")</script>{label.__class__}'
@@ -92,6 +94,7 @@ class PaperwoobFakeModule(Module, CapDocument):
         ValueBool("fake_subscription", label="The site has no subscription", default=False),
         Value("region", label="Region", choices={"fr": "France", "be": "Belgium"}, default="fr"),
         ValueInt("delay", label="Delay in seconds (slow scenario)", default=60),
+        Value("url", label="Address fetched by the http scenario", default=""),
         ValueTransient("request_information"),
         ValueTransient("otp", regexp=r"\d{6}"),
         ValueTransient("resume"),
@@ -118,6 +121,10 @@ class PaperwoobFakeModule(Module, CapDocument):
             time.sleep(self.config["delay"].get())
         if scenario == "memory_hog":
             self._hog = bytearray(2 * 1024 * 1024 * 1024)
+        if scenario == "http":
+            # Logs in through a real woob browser (diagnostic capture tests).
+            browser = self.create_browser(klass=Browser)
+            browser.open(self.config["url"].get(), data={"login": login, "password": f"pw-{login}"})
         if scenario in {"otp", "app_validation"} and not self.storage.get(
             "twofa_done", default=False
         ):

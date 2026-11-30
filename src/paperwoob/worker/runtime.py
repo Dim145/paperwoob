@@ -23,6 +23,7 @@ from paperwoob.enums import ErrorKind
 from paperwoob.sandbox import landlock
 from paperwoob.sandbox.limits import Limits, apply_limits
 from paperwoob.worker.protocol import (
+    DIAGNOSTIC_DIR,
     Answer,
     Cancel,
     CheckCredentials,
@@ -137,17 +138,32 @@ def confine(setup: Setup, work_dir: Path) -> SandboxReport:
     )
 
 
-def _configure_logging(level: str) -> None:
+def _configure_logging(level: str, *, diagnostic: bool = False) -> None:
     from paperwoob.logging_setup import RedactingFormatter  # noqa: PLC0415
 
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(RedactingFormatter("%(levelname)s %(name)s: %(message)s"))
     root = logging.getLogger()
     root.handlers[:] = [handler]
-    root.setLevel(level)
-    if level == "DEBUG":
+    root.setLevel("DEBUG" if diagnostic else level)
+    if level == "DEBUG" and not diagnostic:
         # woob's DEBUG output is only allowed in diagnostic mode (WM-60).
         logging.getLogger("woob").setLevel(logging.INFO)
+
+
+def _enable_capture(work_dir: Path) -> None:
+    """Diagnostic mode: woob saves every exchange of its browsers as HAR files.
+
+    Verified in woob 3.7: ``Module.create_browser`` passes
+    ``responses_dirname=<settings['responses_dirname']>/<backend name>`` when
+    the global logger setting is set, and the browser writes ``bundle.har``.
+    The directory is inside the private work directory of this worker.
+    """
+    from woob.tools import log as woob_log  # noqa: PLC0415
+
+    target = work_dir / DIAGNOSTIC_DIR
+    target.mkdir(mode=0o700, exist_ok=True)
+    woob_log.settings["responses_dirname"] = str(target)
 
 
 def _error(exc: BaseException) -> Error:
@@ -281,7 +297,9 @@ def main() -> int:
     except OSError as exc:
         write_frame(proto_out, Error(kind=ErrorKind.WORKER_FAILURE, message=str(exc)[:4000]))
         return 3
-    _configure_logging(setup.log_level)
+    _configure_logging(setup.log_level, diagnostic=setup.diagnostic)
+    if setup.diagnostic:
+        _enable_capture(work_dir)
     from paperwoob.compat import metadata as compat_metadata  # noqa: PLC0415
 
     compat_metadata.install()  # shims such as the minimal ``jose`` (worker only)

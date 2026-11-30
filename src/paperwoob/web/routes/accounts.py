@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import UTC, datetime
 from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from starlette.responses import Response
 
-from paperwoob import settings_store
+from paperwoob import audit, settings_store
 from paperwoob.accounts import (
     AccountError,
     AccountService,
@@ -50,6 +51,8 @@ MESSAGES: Final = {
     "no_paperless": N_("Configure Paperless in the settings first."),
     "paperless_suspended": N_("Paperless refused the API token: fix it in the settings first."),
     "deleted": N_("Account deleted."),
+    "diagnostic_started": N_("Diagnostic started. Refresh this page to follow it."),
+    "diagnostic_gone": N_("This archive was already downloaded or has expired."),
 }
 
 
@@ -672,6 +675,71 @@ def forget_session(ctx: CtxDep, account_id: int) -> Response:
     AccountService(ctx.db, ctx.vault).forget_session(account, actor=ctx.actor)
     ctx.db.commit()
     return ctx.redirect(f"/accounts/{account.id}?msg=session_forgotten")
+
+
+# --------------------------------------------------------------------------- diagnostic (spec 4.7)
+
+
+@router.get("/{account_id}/diagnostic")
+def diagnostic_page(ctx: CtxDep, account_id: int) -> Response:
+    account = _account(ctx, account_id)
+    require_reauth(ctx, f"/accounts/{account_id}/diagnostic")
+    runner = ctx.services.runner
+    return ctx.render(
+        "accounts/diagnostic.html",
+        account=account,
+        fields=AccountService(ctx.db, ctx.vault).ask_fields(account),
+        queued=runner.is_queued(account.name) if runner else False,
+        ready=runner.diagnostics.ready(account.name) if runner else None,
+        messages=MESSAGES,
+    )
+
+
+@router.post("/{account_id}/diagnostic")
+def start_diagnostic(ctx: CtxDep, account_id: int) -> Response:
+    account = _account(ctx, account_id)
+    require_reauth(ctx, f"/accounts/{account_id}/diagnostic")
+    page = f"/accounts/{account.id}/diagnostic"
+    if not account.enabled or account.status is AccountStatus.DISABLED:
+        return ctx.redirect(f"/accounts/{account.id}?msg=disabled")
+    asked = _asked_secrets(ctx, account)
+    if asked is None:
+        return ctx.redirect(page)
+    runner = ctx.services.runner
+    if runner is None or runner.submit(account.name, asked_secrets=asked, diagnostic=True) is None:
+        return ctx.redirect(f"/accounts/{account.id}?msg=already_running")
+    audit.record(ctx.db, "account.diagnostic_started", actor=ctx.actor, target=account.name)
+    ctx.db.commit()
+    return ctx.redirect(page + "?msg=diagnostic_started")
+
+
+@router.post("/{account_id}/diagnostic/download")
+def download_diagnostic(ctx: CtxDep, account_id: int) -> Response:
+    account = _account(ctx, account_id)
+    require_reauth(ctx, f"/accounts/{account_id}/diagnostic")
+    runner = ctx.services.runner
+    archive = runner.diagnostics.take(account.name) if runner else None
+    if archive is None:
+        return ctx.redirect(f"/accounts/{account.id}/diagnostic?msg=diagnostic_gone")
+    audit.record(
+        ctx.db,
+        "account.diagnostic_downloaded",
+        actor=ctx.actor,
+        target=account.name,
+        details={"bytes": len(archive)},
+    )
+    ctx.db.commit()
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    return Response(
+        archive,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="paperwoob-diagnostic-{account.id}-{stamp}.zip"'
+            ),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/{account_id}/delete")

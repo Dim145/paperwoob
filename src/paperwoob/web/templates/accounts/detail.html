@@ -127,6 +127,10 @@
           <form method="post" action="/accounts/{{ account.id }}/forget-session">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("Forget") }}</button></form>
         </div>
         <div class="row row-center">
+          <div class="row-main"><span class="t-strong">{{ _("Diagnostic") }}</span><span class="t-small t-muted">{{ _("Capture the website exchanges to report a module problem.") }}</span></div>
+          <a class="btn btn-secondary btn-small" href="/accounts/{{ account.id }}/diagnostic">{{ _("Open") }}</a>
+        </div>
+        <div class="row row-center">
           <div class="row-main"><span class="t-strong">{{ _("Enabled") if account.enabled else _("Disabled") }}</span><span class="t-small t-muted">{{ _("A disabled account is never synchronised.") }}</span></div>
           <form method="post" action="/accounts/{{ account.id }}/toggle">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("Disable") if account.enabled else _("Enable") }}</button></form>
         </div>

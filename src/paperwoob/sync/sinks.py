@@ -116,3 +116,19 @@ class LocalDirectorySink:
                 shutil.copyfileobj(src, out)
             return Delivery(DocumentStatus.IMPORTED, str(path.relative_to(self.root)))
         raise FileExistsError(f"too many documents named {stem}")
+
+
+class DiagnosticSink:
+    """Diagnostic runs (spec 4.7) deliver nothing and need no Paperless."""
+
+    def begin(self, session: Session, account: Account, *, dry_run: bool) -> list[str]:
+        return ["diagnostic run: nothing is downloaded or delivered"]
+
+    def describe(self, target: DeliveryTarget) -> dict[str, Any]:
+        return {}
+
+    def deliver(self, transit: TransitFile, target: DeliveryTarget) -> Delivery:
+        raise RuntimeError("a diagnostic run delivers nothing")
+
+    def finish(self, session: Session, account: Account) -> dict[str, int]:
+        return {}

@@ -1,0 +1,39 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Diagnostic of {name}", name=account.name) }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <a class="back-link" href="/accounts/{{ account.id }}">{{ m.icon_back() }}{{ account.name }}</a>
+  <h1 class="t-title">{{ _("Diagnostic of {name}", name=account.name) }}</h1>
+  <p class="t-summary">{{ _("A diagnostic logs in like a simulation, records the detailed logs of the module and the exchanges with the website, and gives you an archive to send to the maintainer of the module. Nothing is downloaded or sent to Paperless.") }}</p>
+</div>
+{{ m.flash(message, messages) }}
+<div class="alert alert-attention" role="note">
+  <p>{{ _("Passwords, cookies and tokens are masked, but the archive contains the pages of the website, with your personal data (name, address, customer numbers). Read it before sharing it.") }}</p>
+</div>
+<div class="card"><div class="card-body">
+  {% if ready %}
+  <p>{{ _("An archive is ready. It can be downloaded once, until {when}; paperwoob keeps no copy.", when=t.time_of(ready)) }}</p>
+  <form class="form" method="post" action="/accounts/{{ account.id }}/diagnostic/download">
+    {{ m.csrf() }}
+    <div class="actions"><button class="btn" type="submit">{{ _("Download the archive") }}</button></div>
+  </form>
+  {% elif queued %}
+  <p>{{ _("A run of this account is queued or running. Refresh this page to follow it.") }}</p>
+  {% else %}
+  <form class="form" method="post" action="/accounts/{{ account.id }}/diagnostic">
+    {{ m.csrf() }}
+    {% for key in fields %}
+    <div class="field">
+      <label for="s-{{ loop.index }}">{{ key }}</label>
+      <input type="password" id="s-{{ loop.index }}" name="secret-{{ key }}" autocomplete="off" required{% if loop.first %} autofocus{% endif %}>
+    </div>
+    {% endfor %}
+    <div class="actions">
+      <button class="btn" type="submit">{{ _("Start the diagnostic") }}</button>
+      <a class="btn btn-secondary" href="/accounts/{{ account.id }}">{{ _("Cancel") }}</a>
+    </div>
+  </form>
+  {% endif %}
+</div></div>
+{% endblock %}
