@@ -75,6 +75,16 @@ Last review: milestone J2, 2026-11-29.
 | OWASP ZAP baseline | done | `scripts/zap-baseline.sh`, CI job `zap` |
 | Interface in a real browser | done | `tests/test_browser.py` (Playwright): no console error nor CSP violation on the critical journeys, CI job `browser` |
 
+## Packaging (PK)
+
+| Id | Requirement | Status | Evidence / notes |
+|---|---|---|---|
+| PK-01 | Multi-arch image on ghcr.io per version tag; immutable `X.Y.Z`, moving `X.Y` and `latest` | done | `.github/workflows/release.yml` (amd64 + arm64, existing version refused) |
+| PK-03 | Checks on every pull request | done | `ci.yml`: ruff, mypy, pytest (3.12, 3.13), browser tests, bandit, pip-audit, gitleaks, hadolint, image build + Trivy (fixable HIGH/CRITICAL fail) on amd64 and arm64, no shell/setuid, hardened run, e2e with Paperless-ngx, ZAP; `codeql.yml` |
+| PK-04 | SBOM attested, provenance, cosign keyless, GitHub release with changelog and size | done | `release.yml`: BuildKit SBOM and provenance, `actions/attest-build-provenance`, `actions/attest-sbom`, `cosign sign`, `gh release create`; `docs/verify.md` |
+| PK-05 | Actions pinned by SHA, minimal permissions, nothing for forks, publication on protected tags | done | Every action pinned by full SHA (checked against the GitHub API); workflows default to no permission; secrets only in `release.yml` (tags only); tag ruleset and `release` environment to create with the repository |
+| PK-06 | Weekly updates and rebuilds | done | Renovate (dependencies, actions, base image digests, woob; 7-day cooldown); `weekly.yml` rescans the latest release and opens an issue asking for a patch release |
+
 ## Security process
 
 | Id | Requirement | Status | Evidence / notes |
@@ -97,5 +107,5 @@ Last review: milestone J2, 2026-11-29.
 | CT-08 | No Docker socket, host network, devices or host PID | done | Reference Compose file and `docs/hardening.md` |
 | CT-09 | Memory and PID limits recommended | done | Reference Compose file |
 | CT-10 | Python is PID 1, graceful `SIGTERM`, reaps children | done | Graceful stop verified; workers terminated on shutdown; orphan reaper (zombies via `/proc`, never stealing tracked workers) when PID 1 (tests) |
-| CT-11 | OCI labels, immutable version tags, digest pinning recommended | partial | Labels set; tags and release workflow in J6 |
-| CT-12 | Image size measured and published | partial | ~323 MiB uncompressed at J0 (CHANGELOG); published with releases in J6 |
+| CT-11 | OCI labels, immutable version tags, digest pinning recommended | done | OCI labels (version, revision, created, source, licence); the release workflow refuses to push an `X.Y.Z` tag that already exists, moves `X.Y` and `latest`; documentation pins by digest |
+| CT-12 | Image size measured and published | done | Compressed size per platform computed by the release workflow and written in the release notes (376 MiB uncompressed locally at J6) |

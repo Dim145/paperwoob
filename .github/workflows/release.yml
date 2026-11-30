@@ -1,0 +1,180 @@
+name: Release
+
+# PK-01, PK-04: on a version tag vX.Y.Z (protect them with a tag ruleset),
+# after the whole CI passes on that commit: a multi-architecture image on
+# ghcr.io, signed with cosign (keyless, GitHub OIDC), with an SBOM and a
+# provenance attestation, then a GitHub release with the changelog and the
+# image size.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+# PK-05: nothing by default; each job asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/dim145/paperwoob
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  image:
+    name: Image
+    needs: ci
+    runs-on: ubuntu-24.04
+    # A protected environment can require an approval before anything is pushed.
+    environment: release
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # cosign keyless signature and attestations
+      attestations: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag, package version and changelog agree
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          declared="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/paperwoob/__init__.py)"
+          [[ "$version" == "$declared" ]] || { echo "tag $TAG but __version__ $declared"; exit 1; }
+          grep -q "^## \[$version\]" CHANGELOG.md || { echo "no CHANGELOG section for $version"; exit 1; }
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Version tags are immutable (PK-01)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "$IMAGE:$VERSION already exists: release a new version instead"
+            exit 1
+          fi
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - name: Build and push (amd64, arm64)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - name: Sign (cosign keyless)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+      - name: Provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: SBOM (SPDX) of the amd64 image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect "$IMAGE@$DIGEST" \
+            --format '{{ json (index .SBOM "linux/amd64").SPDX }}' >"$RUNNER_TEMP/paperwoob.spdx.json"
+          test -s "$RUNNER_TEMP/paperwoob.spdx.json"
+      - name: SBOM attestation
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/paperwoob.spdx.json
+          push-to-registry: true
+      - name: Image size (CT-12)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect "$IMAGE@$DIGEST" --raw >"$RUNNER_TEMP/index.json"
+          python3 - "$IMAGE" "$RUNNER_TEMP/index.json" >"$RUNNER_TEMP/size.md" <<'PY'
+          import json, subprocess, sys
+          image, index = sys.argv[1], json.load(open(sys.argv[2]))
+          print("| Platform | Compressed size |\n|---|---|")
+          for manifest in index["manifests"]:
+              platform = manifest.get("platform", {})
+              if platform.get("os") != "linux":
+                  continue  # attestations
+              raw = subprocess.run(
+                  ["docker", "buildx", "imagetools", "inspect", "--raw", f"{image}@{manifest['digest']}"],
+                  check=True, capture_output=True, text=True,
+              ).stdout
+              size = sum(layer["size"] for layer in json.loads(raw)["layers"])
+              print(f"| {platform['os']}/{platform['architecture']} | {size / 2**20:.0f} MiB |")
+          PY
+          cat "$RUNNER_TEMP/size.md" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            ${{ runner.temp }}/paperwoob.spdx.json
+            ${{ runner.temp }}/size.md
+          retention-days: 7
+
+  release:
+    name: GitHub release
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+      - name: Notes and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.image.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" {p=1; next} /^## \[/ {p=0} p' CHANGELOG.md >"$notes"
+          {
+            tick=$'\x60'
+            printf '\n## Image\n\n%s%s:%s@%s%s\n\n' "$tick" "$IMAGE" "$VERSION" "$DIGEST" "$tick"
+            cat "$RUNNER_TEMP/files/size.md"
+            printf '\nVerify the signature and the provenance: see docs/verify.md.\n'
+            printf 'Security checklist reviewed for this release: docs/security-checklist.md.\n'
+          } >>"$notes"
+          gh release create "$TAG" --title "paperwoob $VERSION" --notes-file "$notes" --verify-tag \
+            "$RUNNER_TEMP/files/paperwoob.spdx.json"

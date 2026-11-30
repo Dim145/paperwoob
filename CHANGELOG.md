@@ -25,6 +25,10 @@ uses [Semantic Versioning](https://semver.org/).
   output of the hardened deployment.
 - OWASP ZAP baseline scan of the hardened container, public pages then the
   whole interface as administrator, in CI (`scripts/zap-baseline.sh`).
+- Release workflow: multi-architecture image signed with cosign (keyless),
+  SBOM and provenance attestations, immutable version tags, GitHub release
+  with the image size; weekly scan of the latest release (PK-01, PK-04 to
+  PK-06).
 - Documentation: README with screenshots and FAQ, configuration reference,
   API guide, hardening guide (reverse proxy, authenticating proxy, egress
   proxy, notifications, updates), NAS guides (Synology, Unraid, TrueNAS

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # the release runs the whole CI on the tagged commit first
 
 # PK-05: least privilege by default; jobs opt in to more.
 permissions:

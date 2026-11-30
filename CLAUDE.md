@@ -518,6 +518,19 @@ delegation of the maintainer (2026-11-30):
   checked on real hardware; the tested-modules page only claims what was
   done (installations of `bouygues`, `payfit`, `ameli`); real accounts are
   the maintainer's part of the acceptance checklist.
+- Release: the tag `vX.Y.Z` runs the whole CI (`ci.yml` is reusable), then
+  a job in the `release` environment builds amd64 and arm64 with QEMU,
+  refuses an existing `X.Y.Z`, pushes `X.Y.Z`, `X.Y` and `latest`, signs
+  with cosign keyless, attests provenance and SBOM (GitHub attestations,
+  pushed to the registry), and creates the release with the changelog
+  section, the digest, the compressed sizes and the SPDX file. No
+  third-party action beyond Docker's, Sigstore's and GitHub's own; all
+  pinned by SHA after checking them with the GitHub API, preferring
+  releases older than seven days (Renovate's cooldown).
+- PK-06: base image fixes arrive through Renovate's weekly digest updates;
+  `weekly.yml` rescans the latest published image and opens an issue asking
+  for a patch release, rather than tagging releases automatically (tags
+  stay a human, protected action).
 - They found two interface bugs, fixed: the menu made every page scroll
   sideways on a phone (EF-67), and modules without an icon showed a broken
   image (a transparent pixel is served instead; unknown modules stay 404).
@@ -547,9 +560,10 @@ Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
    proxy, backups and key), NAS guides (Synology, Unraid, TrueNAS), tested
    modules, acceptance checklist for the maintainer (criterion 3), release
    verification. `docs/`.
-6. Release engineering: release workflow (multi-arch, SBOM, provenance,
+6. **Done (2026-11-30)**, except the version bump, done at publication.
+   Release engineering: release workflow (multi-arch, SBOM, provenance,
    cosign keyless signature, GitHub release with image size), weekly
-   rebuild and scan, version 1.0.0 and changelog.
+   rebuild and scan. `.github/workflows/release.yml`, `weekly.yml`.
 7. End-of-milestone review (tools, then manual), final threat-model and
    checklist review, then publication with the maintainer (repository,
    protected branch and tags, private vulnerability reporting, first tag).

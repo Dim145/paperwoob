@@ -1,0 +1,55 @@
+name: Weekly security check
+
+# PK-06: every week, the latest published image is scanned again. Renovate
+# proposes the base image digests and dependency updates every Monday; when
+# the published image has a fixable critical or high vulnerability, this job
+# fails and opens (or updates) an issue asking for a patch release.
+on:
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  published-image:
+    name: Scan the latest release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write # report a patch release to make
+    steps:
+      - name: Latest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag="$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null || true)"
+          echo "version=${tag#v}" >>"$GITHUB_OUTPUT"
+      - name: Vulnerability scan
+        if: steps.latest.outputs.version != ''
+        id: scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/dim145/paperwoob:${{ steps.latest.outputs.version }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - name: Ask for a patch release
+        if: failure() && steps.scan.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ steps.latest.outputs.version }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Security: fixable vulnerabilities in paperwoob $VERSION"
+          body="The weekly scan found fixable critical or high vulnerabilities in the published image ($RUN). Merge the pending base image and dependency updates, then publish a patch release."
+          existing="$(gh issue list --repo "$REPO" --state open --search "$title in:title" --json number --jq '.[0].number')"
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" --repo "$REPO" --body "$body"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body "$body"
+          fi
