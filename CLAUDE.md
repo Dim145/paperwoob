@@ -86,7 +86,7 @@ design tokens).
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), reviewed |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | **done** (2026-11-30), reviewed |
-| J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | in progress |
+| J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | **done** (2026-11-30), reviewed; publication left to the maintainer |
 
 ## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
 
@@ -564,9 +564,14 @@ Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
    Release engineering: release workflow (multi-arch, SBOM, provenance,
    cosign keyless signature, GitHub release with image size), weekly
    rebuild and scan. `.github/workflows/release.yml`, `weekly.yml`.
-7. **Review done (2026-11-30)**, below. Left: publication with the
-   maintainer (repository, protected branch and tags, private
-   vulnerability reporting, version 1.0.0, first tag).
+7. **Review done (2026-11-30)**, below. Publication: the maintainer keeps
+   it (chose on 2026-11-30 to push and configure the repository himself,
+   following CONTRIBUTING.md "Releasing"): nothing is pushed. Left for
+   him: push `main`, private vulnerability reporting, branch protection,
+   `v*` tag ruleset, `release` environment, the manual acceptance checks
+   (docs/acceptance.md, criterion 3 with real accounts), then version
+   1.0.0 and the first tag. The workflows have not run yet: the first push
+   is their first test.
 
 ## J6 end-of-milestone review (2026-11-30)
 
