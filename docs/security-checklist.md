@@ -44,7 +44,7 @@ Last review: milestone J2, 2026-11-29.
 | ES-23 | Rate limiting with progressive lockout, uniform errors | done | In-memory limiter (5 free failures, then 1 s doubling up to 15 min) on login (per IP and per user name, known or not), TOTP, installation token, re-authentication, presented API tokens refused (per IP; requests without a token or from a web page, `Sec-Fetch-Site: cross-site`, never count); one message for unknown user and wrong password, one 401 for any refused token (tests). Each API token: 10 synchronisations and 120 reads per minute; notification tests limited |
 | ES-24 | Recent re-authentication for sensitive actions | done | 5 minutes: editing account parameters/secrets, deleting an account, Paperless settings, disabling TOTP, new recovery codes, module installs/updates/rollbacks/removals, repositories, unfreezing a module, diagnostics, notification addresses, creating and revoking API tokens |
 | ES-25 | CSRF tokens + `Origin`/`Referer` checks | done | App-wide dependency on every unsafe request: HMAC token bound to the session (or pre-session) cookie, form field or `X-CSRF-Token` (HTMX); real `Origin`/`Referer` must match. With `Referrer-Policy: no-referrer` browsers send `Origin: null`: `Sec-Fetch-Site: same-origin` is then required (confirmed 2026-11-29) |
-| ES-26 | Strict CSP and security headers, HSTS over HTTPS | done | `paperwoob.web.middleware`; no inline script/style in any page (test); vendored HTMX 2.0.11 (hash pinned by a test) configured without eval, injected styles or history cache |
+| ES-26 | Strict CSP and security headers, HSTS over HTTPS | done | `paperwoob.web.middleware` (CSP, COOP, CORP, COEP, frame and content-type options, referrer and permissions policies); OWASP ZAP baseline in CI, public and authenticated (`scripts/zap-baseline.sh`); no inline script/style in any page (test); vendored HTMX 2.0.11 (hash pinned by a test) configured without eval, injected styles or history cache |
 | ES-27 | `Host` validation; `X-Forwarded-*` only from trusted proxies | done | Host middleware (only `/healthz` exempt); `ForwardedMiddleware` honours `X-Forwarded-For/Proto` only from `PAPERWOOB_TRUSTED_PROXIES` |
 | ES-28 | External data untrusted, autoescape, strict icon content types | done | Jinja2 `autoescape=True`, no `safe` filter, `StrictUndefined`; module regular expressions only evaluated in workers; escaping test with HTML in an account name |
 | ES-29 | Server-side validation, restricted title formatter | done | Restricted title formatter (injection tests, live preview included); bounded URL-encoded form parser (64 KiB, 300 fields, no multipart); generated form checked server-side and by the module in a worker |
@@ -66,6 +66,13 @@ Last review: milestone J2, 2026-11-29.
 | ES-51 | `HTTP(S)_PROXY`/`NO_PROXY` honoured | done | Passed to workers (woob reads them) and their ports added to the Landlock allow-list |
 | ES-52 | TLS verification never disabled | done | No code path disables it; woob's `_ssl_verify` option is refused; notification addresses whose Apprise service would not verify certificates (`verify=no`) are refused, `PAPERWOOB_APPRISE_URLS` included (checked at start-up) |
 | ES-53 | Unprivileged port; HTTPS + TOTP behind a reverse proxy | done | Port ≥ 1024 enforced; in local mode, TOTP is mandatory as soon as `PAPERWOOB_TRUSTED_PROXIES` is set (an explicit `PAPERWOOB_REQUIRE_TOTP=false` is refused); HTTPS through the proxy documented in `docs/hardening.md` |
+
+## Tests of spec 12.1
+
+| Test | Status | Evidence |
+|---|---|---|
+| Secret-leak test | done | `tests/test_secret_leaks.py` (data files, service log, HTTP responses, notifications, workers' command line and environment); `scripts/e2e-paperless.sh` (`/data` and output of the hardened deployment) |
+| OWASP ZAP baseline | done | `scripts/zap-baseline.sh`, CI job `zap` |
 
 ## Security process
 

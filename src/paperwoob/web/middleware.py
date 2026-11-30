@@ -92,6 +92,8 @@ _BASE_HEADERS: Final[tuple[tuple[bytes, bytes], ...]] = (
     (b"permissions-policy", PERMISSIONS_POLICY.encode()),
     (b"cross-origin-opener-policy", b"same-origin"),
     (b"cross-origin-resource-policy", b"same-origin"),
+    # Every resource is served by paperwoob itself (ZAP baseline, J6).
+    (b"cross-origin-embedder-policy", b"require-corp"),
     (b"x-frame-options", b"DENY"),
 )
 _HSTS: Final = (b"strict-transport-security", b"max-age=63072000; includeSubDomains")

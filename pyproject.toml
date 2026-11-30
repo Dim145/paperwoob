@@ -100,6 +100,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "S108", "S603", "PLC0415", "PLR2004", "PLR0917", "RUF001", "T20"]
 "src/paperwoob/cli.py" = ["T20"]
+"scripts/*.py" = ["T20"]         # command-line helpers of the CI scripts
 "src/paperwoob/db/migrations/**" = ["N999"]
 
 [tool.ruff.format]

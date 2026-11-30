@@ -13,6 +13,16 @@ uses [Semantic Versioning](https://semver.org/).
   decision 14.2, ES-53); `PAPERWOOB_REQUIRE_TOTP=false` is then refused.
 - API token use is audited: run reads once per token and per hour
   (`api.token_used`), synchronisations every time.
+- Responses carry `Cross-Origin-Embedder-Policy: require-corp`.
+
+### Added — J6 (in progress)
+
+- Secret-leak test (spec 12.1, acceptance criterion 9) through the
+  interface, the workers, the interactive login, the notifications and the
+  API; the end-to-end test against Paperless also searches `/data` and the
+  output of the hardened deployment.
+- OWASP ZAP baseline scan of the hardened container, public pages then the
+  whole interface as administrator, in CI (`scripts/zap-baseline.sh`).
 
 ### Added — J5 (in progress)
 

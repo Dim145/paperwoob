@@ -124,5 +124,18 @@ count="$(admin_api GET "/documents/?tags__id__all=$tag" | jq_py 'd["count"]')"
 [[ "$count" == "3" ]] || fail "documents duplicated in Paperless ($count)"
 pass "second synchronisation imports nothing"
 
+# --- Spec 12.1: the secrets are never in clear in /data nor in the output.
+hits="$(LEAK_1="pw-$login" LEAK_2="$token" LEAK_3="$key" docker run --rm --user 0 \
+  -e LEAK_1 -e LEAK_2 -e LEAK_3 --entrypoint /opt/venv/bin/python -v "$work/data:/d:ro" "$image" -c '
+import os, pathlib
+secrets = [os.environ[f"LEAK_{i}"].encode() for i in (1, 2, 3)]
+files = [p for p in pathlib.Path("/d").rglob("*") if p.is_file()]
+print(sum(p.read_bytes().count(s) for p in files for s in secrets))')"
+[[ "$hits" == "0" ]] || fail "secrets found in clear in /data ($hits)"
+for secret in "pw-$login" "$token" "$key"; do
+  if grep -qF -- "$secret" <<<"$check$first$second"; then fail "a secret appears in the output"; fi
+done
+pass "no secret in clear in /data nor in the output (spec 12.1)"
+
 status=0
 echo "e2e paperless: all checks passed"

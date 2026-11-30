@@ -51,6 +51,7 @@ scripts/check-image.sh paperwoob:dev      # CT-01/02/04/06 static checks
 scripts/hardened-run.sh paperwoob:dev     # reference Compose file + CLI sync (J0/J1 deliverables)
 scripts/linux-run.sh                      # test suite in a hardened Linux container (macOS dev)
 scripts/e2e-paperless.sh paperwoob:dev    # real Paperless-ngx 3.5.1 end to end (J2 deliverable)
+scripts/zap-baseline.sh paperwoob:dev     # OWASP ZAP baseline, public then authenticated (J6)
 uv run alembic revision --autogenerate --rev-id NNNN -m "..."   # new migration
 ```
 
@@ -485,16 +486,40 @@ delegation of the maintainer (2026-11-30):
   reads once per token and per hour (`api.token_used`).
 - A scheduled run missed while paperwoob was stopped is caught up once.
 
+## Decisions taken during J6 (delegated by the maintainer)
+
+- ZAP baseline (spec 12.1) runs twice against the hardened container: the
+  public pages, then the whole interface with an administrator session
+  created through the setup wizard (`scripts/zap_session.py`). It is driven
+  by an automation plan (`scripts/zap_plan.py`): the spider follows links
+  only (forms neither processed nor posted: the packaged baseline posted
+  them, logging the session out and submitting settings), and the script
+  fails if the service log shows any state-changing request. Every alert
+  fails the job except the rules listed with their reason in
+  `tests/zap/rules.tsv` (informational rules, reflected values that are
+  escaped, session addresses shown on purpose). ZAP image pinned by digest.
+- Its only real finding, the missing `Cross-Origin-Embedder-Policy`, was
+  added (`require-corp`: every resource is served by paperwoob).
+- Secret-leak test (criterion 9): one pass through the interface, workers,
+  interactive login, notifications and API with generated secrets, then a
+  search in `/data` files, the log as written by the service, every HTTP
+  response, the notifications sent and the command line and environment of
+  every process started; the API token is allowed only on the page that
+  shows it once. The e2e test against Paperless also searches `/data` and
+  the command output of the hardened deployment.
+
 ## J6 plan (prepared 2026-11-30)
 
 Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
 (acceptance criteria 1–11), 13.1 (J6), ES-53, ES-60..62, CT-11, CT-12.
 
-1. J5 leftovers and ES-53: hourly audit of token reads; TOTP mandatory
+1. **Done (2026-11-30).** J5 leftovers and ES-53: hourly audit of token reads; TOTP mandatory
    when the interface sits behind a reverse proxy in local mode (decision
    14.2); checklist statuses brought up to date.
-2. Hardening pass: secret-leak test (criterion 9) and OWASP ZAP baseline
-   scan of the hardened container (script + CI job); findings fixed.
+2. **Done (2026-11-30).** Hardening pass: secret-leak test (criterion 9)
+   and OWASP ZAP baseline scan of the hardened container (script + CI
+   job); findings fixed. `tests/test_secret_leaks.py`,
+   `scripts/zap-baseline.sh`, `tests/zap/rules.tsv`.
 3. Interface tests in a real browser (Playwright, CI): setup wizard,
    account creation, 2FA flow, module management.
 4. Translations: a test that catches untranslated template text; review of

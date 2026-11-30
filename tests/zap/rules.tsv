@@ -1,0 +1,9 @@
+# ZAP baseline rules that do not apply to paperwoob (scripts/zap-baseline.sh).
+# Format: rule id<TAB>IGNORE|INFO|FAIL<TAB>(reason). Every other rule fails the scan on a warning.
+10109	IGNORE	(Modern Web Application: informational, the interface uses HTMX)
+10110	IGNORE	(Dangerous JS Functions: the vendored HTMX library contains eval paths; paperwoob configures it with allowEval false and the CSP forbids eval)
+10112	IGNORE	(Session Management Response Identified: informational, it names the session cookie)
+10049	IGNORE	(Non-Storable Content: informational, pages are sent with no-store on purpose)
+10111	IGNORE	(Authentication Request Identified: informational, it names the login form)
+10031	IGNORE	(User Controllable HTML Element Attribute: informational; reflected filter values and next= are validated and escaped by Jinja autoescaping)
+2	IGNORE	(Private IP Disclosure: the security page lists the address of each session on purpose, ES-22)
