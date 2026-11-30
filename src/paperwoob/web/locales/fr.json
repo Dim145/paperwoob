@@ -67,6 +67,7 @@
   "API token created": "Jeton d’API créé",
   "API token refused": "Jeton d’API refusé",
   "API token revoked": "Jeton d’API révoqué",
+  "API token used": "Jeton d’API utilisé",
   "API tokens": "Jetons API",
   "Append-only: nobody can change or empty it from the interface. Old events are removed after the retention period.": "En ajout seul : personne ne peut le modifier ni le vider depuis l’interface. Les anciens événements sont supprimés après la durée de conservation.",
   "Applied to every account; each account can replace the document type, the tags and the rest.": "S’applique à tous les comptes ; chaque compte peut remplacer le type de document, les tags et le reste.",

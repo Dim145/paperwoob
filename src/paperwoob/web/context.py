@@ -79,6 +79,8 @@ class Services:
     #: ES-23: synchronisations and reads allowed to each API token.
     api_sync_budget: WindowLimiter = field(default_factory=lambda: WindowLimiter(10, 60))
     api_read_budget: WindowLimiter = field(default_factory=lambda: WindowLimiter(120, 60))
+    #: ES-30: reading runs is audited once per token and per hour.
+    api_use_audit: WindowLimiter = field(default_factory=lambda: WindowLimiter(1, 3600))
 
 
 @dataclass(slots=True)

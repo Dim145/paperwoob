@@ -348,6 +348,31 @@ def _parse_timezone(value: str) -> str:
     return name
 
 
+def _auth_settings(
+    r: _Reader,
+) -> tuple[AuthMode, tuple[IPNetwork, ...], str, bool]:
+    """ES-20, ES-21, ES-53: authentication mode, trusted proxies, TOTP."""
+    auth_mode = r.enum("AUTH_MODE", AuthMode, AuthMode.LOCAL)
+    no_proxies: tuple[IPNetwork, ...] = ()
+    trusted_proxies = r.get("TRUSTED_PROXIES", _parse_networks, no_proxies)
+    if auth_mode is AuthMode.PROXY and not trusted_proxies:
+        r.problems.append(
+            f"{ENV_PREFIX}TRUSTED_PROXIES is required when {ENV_PREFIX}AUTH_MODE=proxy"
+        )
+    proxy_user_header = r.get("PROXY_USER_HEADER", _parse_header_name, "Remote-User")
+    require_totp = r.get("REQUIRE_TOTP", parse_bool, False)
+    if auth_mode is AuthMode.LOCAL and trusted_proxies:
+        # Decision 14.2, ES-53: an interface reached through a reverse proxy
+        # is likely exposed beyond the LAN; its local login needs TOTP.
+        if r.raw("REQUIRE_TOTP") is not None and not require_totp:
+            r.problems.append(
+                f"{ENV_PREFIX}REQUIRE_TOTP cannot be false behind a reverse proxy "
+                f"({ENV_PREFIX}TRUSTED_PROXIES is set): two-factor authentication is mandatory"
+            )
+        require_totp = True
+    return auth_mode, trusted_proxies, proxy_user_header, require_totp
+
+
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     """Load and validate the settings. Raises :class:`ConfigError`."""
     env = os.environ if environ is None else environ
@@ -381,14 +406,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     allowed_hosts = r.get("ALLOWED_HOSTS", _parse_hosts, default_hosts)
 
     port = r.int_range("PORT", DEFAULT_PORT, 1024, 65535)
-    auth_mode = r.enum("AUTH_MODE", AuthMode, AuthMode.LOCAL)
-    no_proxies: tuple[IPNetwork, ...] = ()
-    trusted_proxies = r.get("TRUSTED_PROXIES", _parse_networks, no_proxies)
-    if auth_mode is AuthMode.PROXY and not trusted_proxies:
-        r.problems.append(
-            f"{ENV_PREFIX}TRUSTED_PROXIES is required when {ENV_PREFIX}AUTH_MODE=proxy"
-        )
-    proxy_user_header = r.get("PROXY_USER_HEADER", _parse_header_name, "Remote-User")
+    auth_mode, trusted_proxies, proxy_user_header, require_totp = _auth_settings(r)
 
     session_idle_timeout = r.get("SESSION_IDLE_TIMEOUT", parse_duration, timedelta(minutes=30))
     session_max_age = r.get("SESSION_MAX_AGE", parse_duration, timedelta(hours=12))
@@ -422,7 +440,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         auth_mode=auth_mode,
         trusted_proxies=trusted_proxies,
         proxy_user_header=proxy_user_header,
-        require_totp=r.get("REQUIRE_TOTP", parse_bool, False),
+        require_totp=require_totp,
         session_idle_timeout=session_idle_timeout,
         session_max_age=session_max_age,
         schedule=r.get("SCHEDULE", parse_cron, "0 6 * * 1"),

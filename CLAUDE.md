@@ -85,7 +85,7 @@ design tokens).
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), reviewed |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | **done** (2026-11-30), reviewed |
-| J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
+| J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | in progress |
 
 ## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
 
@@ -475,6 +475,41 @@ J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
   once at start-up (accounts never synchronised excepted); tokens in the
   host part of notification URLs are masked; the address field is no longer
   truncated silently.
+
+Points left open at the end of J5, settled as "best and practical" by
+delegation of the maintainer (2026-11-30):
+
+- The global API synchronisation keeps the scheduler's choice of accounts
+  (no account waiting for a human, none asking secrets at each connection).
+- Token use is audited without flooding: synchronisations every time, run
+  reads once per token and per hour (`api.token_used`).
+- A scheduled run missed while paperwoob was stopped is caught up once.
+
+## J6 plan (prepared 2026-11-30)
+
+Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
+(acceptance criteria 1–11), 13.1 (J6), ES-53, ES-60..62, CT-11, CT-12.
+
+1. J5 leftovers and ES-53: hourly audit of token reads; TOTP mandatory
+   when the interface sits behind a reverse proxy in local mode (decision
+   14.2); checklist statuses brought up to date.
+2. Hardening pass: secret-leak test (criterion 9) and OWASP ZAP baseline
+   scan of the hardened container (script + CI job); findings fixed.
+3. Interface tests in a real browser (Playwright, CI): setup wizard,
+   account creation, 2FA flow, module management.
+4. Translations: a test that catches untranslated template text; review of
+   the French wording.
+5. Documentation: README (presentation, screenshots, installation,
+   configuration, 2FA FAQ, security summary), configuration reference, API
+   guide, hardening (reverse proxy, egress proxy, backups and key), NAS
+   guides (Synology, Unraid, TrueNAS), tested modules, acceptance checklist
+   for the maintainer (criterion 3), release verification.
+6. Release engineering: release workflow (multi-arch, SBOM, provenance,
+   cosign keyless signature, GitHub release with image size), weekly
+   rebuild and scan, version 1.0.0 and changelog.
+7. End-of-milestone review (tools, then manual), final threat-model and
+   checklist review, then publication with the maintainer (repository,
+   protected branch and tags, private vulnerability reporting, first tag).
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

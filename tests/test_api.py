@@ -160,6 +160,8 @@ def test_sync_one_account_then_follow_it(
     assert state["status"] == "succeeded" and state["trigger"] == "api"
     assert state["account_id"] == account_id and state["counters"]["imported"] > 0
     assert "log" not in state and "Operator" not in str(state)  # no personal data
+    for _ in range(3):  # ES-30: reads audited once per token and per hour
+        api.get(f"/api/v1/runs/{body['run_id']}", headers=_auth(token))
     with Session(web_engine) as db:
         runs = list(db.scalars(select(Run).where(Run.account_id == account_id)))
         assert [r.id for r in runs] == [body["run_id"]]  # the queued run was used
@@ -167,6 +169,8 @@ def test_sync_one_account_then_follow_it(
         assert audit is not None and audit.details is not None
         assert audit.details["token"] == token[:12]
         assert token not in str(audit.details)
+        used = db.scalars(select(AuditLog).where(AuditLog.event == "api.token_used")).all()
+        assert [u.target for u in used] == [token[:12]]
 
     assert api.post("/api/v1/accounts/999/sync", headers=_auth(token)).status_code == 404
     assert api.get("/api/v1/runs/999", headers=_auth(token)).status_code == 404

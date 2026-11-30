@@ -5,8 +5,8 @@ is read, so no CSRF token either (``CSRF_EXEMPT_PREFIXES``). Every refusal
 of a token looks the same (401), and repeated refusals from one address are
 blocked progressively; each token also has a budget of synchronisations and
 reads per minute. Starting a synchronisation is audited with the token's
-prefix; reading a run is not (it would fill the audit trail when a client
-polls), but updates the token's last use.
+prefix; reading runs once per token and per hour (a polling client would
+otherwise fill the audit trail), and every read updates the token's last use.
 
 Run states carry no personal data: ids, statuses, dates and counters.
 """
@@ -222,6 +222,9 @@ def get_run(request: Request, db: DbDep, run_id: int) -> Response:
     auth = _authenticate(request, db, sync=False)
     if isinstance(auth, JSONResponse):
         return auth
+    if services(request).api_use_audit.hit(auth.prefix) == 0:
+        audit.record(db, "api.token_used", actor=ACTOR, target=auth.prefix, ip=client_ip(request))
+        db.commit()
     run = db.get(Run, run_id)
     if run is None:
         return _json(404, error="not_found")

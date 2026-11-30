@@ -49,9 +49,10 @@ process in the container holds the environment containing the master key
 - Set `PAPERWOOB_BASE_URL` and `PAPERWOOB_ALLOWED_HOSTS` to the exact names you
   use. Requests with any other `Host` header are rejected (DNS-rebinding
   protection). If you access paperwoob by IP address, add that IP.
-- Behind a reverse proxy: HTTPS only, enable TOTP, and list the proxy in
+- Behind a reverse proxy: HTTPS only, and list the proxy in
   `PAPERWOOB_TRUSTED_PROXIES` so that `X-Forwarded-*` headers are honoured
-  (they are ignored from any other address).
+  (they are ignored from any other address). With the local login, TOTP is
+  then mandatory (ES-53): the setup wizard asks for it.
 
 ## Paperless user with minimal permissions (ES-31)
 

@@ -17,7 +17,7 @@ Last review: milestone J2, 2026-11-29.
 | ES-04 | argon2id, TOTP secret encrypted, hashed recovery codes and API tokens, constant-time comparisons | done | `paperwoob.auth.passwords` (argon2id, dummy verification for unknown users), TOTP secret in the vault (purpose AUTH), replay refused (last step stored), recovery codes of ~99 bits stored as SHA-256, `hmac.compare_digest` everywhere. API tokens (`paperwoob.api_tokens`): `pwb_<8 hex>_<256 random bits>`, only the SHA-256 stored, shown once, prefix shown and audited, scope `sync`, revocable, constant-time comparison including for unknown prefixes |
 | ES-05 | Secrets never sent to the browser nor in URLs | done | Secret fields shown as “set”, never re-rendered; secrets typed before a connection test kept server-side in memory (opaque draft key, 15 min); tests check the password never appears in pages |
 | ES-06 | Log masking: known secrets, sensitive names, token patterns; no locals in tracebacks | done | `paperwoob.logging_setup` (linear-time patterns); worker side masks its parameters and 2FA answers; main side re-masks worker stderr with the account's values and session strings before storing run logs; module tracebacks are masked and bounded |
-| ES-07 | No home-made cryptography | done | Only stdlib `secrets`/`hmac` so far; `cryptography` in J1 |
+| ES-07 | No home-made cryptography | done | `cryptography` (AES-256-GCM, HKDF), `argon2-cffi`, `pyotp`, stdlib `secrets`/`hmac`/`hashlib`; signatures checked by `gpgv` |
 
 ## Isolation of woob modules
 
@@ -28,7 +28,7 @@ Last review: milestone J2, 2026-11-29.
 | ES-12 | Worker resource limits, `RLIMIT_CORE=0` | done | Workers: `RLIMIT_CORE=0`, `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_NOFILE`, non-dumpable; wall-clock watchdog kills the process group (tests: timeout, memory) |
 | ES-13 | Main process non-dumpable; Python is PID 1 | done | `prctl(PR_SET_DUMPABLE, 0)` verified in the container: `/proc/1/environ` unreadable from another process of the same UID. Every `python -m paperwoob` command (including the HEALTHCHECK run by `docker exec`) becomes non-dumpable first; the interpreter start-up window is a documented residual risk without Landlock |
 | ES-14 | Landlock when available | done | `paperwoob.sandbox.landlock` (ABI 1–8): read-only system/app/module dir, private dir writable, TCP connect limited to 53/80/443 + proxy ports, signal and abstract-socket scoping; `paperwoob_evil` probes all denied on Linux (test + hardened run). `gpgv` (untrusted signatures) runs through `paperwoob.sandbox.confined_exec`: limits, read-only files, one private writable directory, no TCP at all, same `PAPERWOOB_WORKER_SANDBOX` mode |
-| WM-26 | Integrity of installed modules | partial | SHA-256 manifest of every file (bytecode included) recorded at installation; the whole installed modules directory is compared before each worker start and at startup; altered modules and unexpected entries refuse workers, move their accounts to `module_tampered` and raise an alert until restored, reinstalled or removed. Daily check: J5 scheduler |
+| WM-26 | Integrity of installed modules | done | SHA-256 manifest of every file (bytecode included) recorded at installation; the whole installed modules directory is compared before each worker start and at startup; altered modules and unexpected entries refuse workers, move their accounts to `module_tampered` and raise an alert until restored, reinstalled or removed; checked again every day by the maintenance (J5) |
 | WM-25 | No update while a module is in use | done | Workers hold a shared lock for their whole run; swaps need it exclusively (tests) |
 | ES-28 | Unsigned module icons | done | PNG signature, IHDR and size checked before caching; served as `image/png` with `nosniff` and a sandbox CSP (tests) |
 | ES-15 | Documented limits without Landlock | done | `docs/threat-model.md` |
@@ -46,9 +46,9 @@ Last review: milestone J2, 2026-11-29.
 | ES-25 | CSRF tokens + `Origin`/`Referer` checks | done | App-wide dependency on every unsafe request: HMAC token bound to the session (or pre-session) cookie, form field or `X-CSRF-Token` (HTMX); real `Origin`/`Referer` must match. With `Referrer-Policy: no-referrer` browsers send `Origin: null`: `Sec-Fetch-Site: same-origin` is then required (confirmed 2026-11-29) |
 | ES-26 | Strict CSP and security headers, HSTS over HTTPS | done | `paperwoob.web.middleware`; no inline script/style in any page (test); vendored HTMX 2.0.11 (hash pinned by a test) configured without eval, injected styles or history cache |
 | ES-27 | `Host` validation; `X-Forwarded-*` only from trusted proxies | done | Host middleware (only `/healthz` exempt); `ForwardedMiddleware` honours `X-Forwarded-For/Proto` only from `PAPERWOOB_TRUSTED_PROXIES` |
-| ES-28 | External data untrusted, autoescape, strict icon content types | done (icons: J4) | Jinja2 `autoescape=True`, no `safe` filter, `StrictUndefined`; module regular expressions only evaluated in workers; escaping test with HTML in an account name |
+| ES-28 | External data untrusted, autoescape, strict icon content types | done | Jinja2 `autoescape=True`, no `safe` filter, `StrictUndefined`; module regular expressions only evaluated in workers; escaping test with HTML in an account name |
 | ES-29 | Server-side validation, restricted title formatter | done | Restricted title formatter (injection tests, live preview included); bounded URL-encoded form parser (64 KiB, 300 fields, no multipart); generated form checked server-side and by the module in a worker |
-| ES-30 | Append-only audit log | done | SQLite triggers; events: logins (success/failure), re-authentication, TOTP changes, session revocations, account creation/update/deletion/secret change, settings, key rotation, module and repository operations, API tokens (creation, revocation, refusals, synchronisations started with the token prefix; run reads only update the token's last use); read-only pages |
+| ES-30 | Append-only audit log | done | SQLite triggers; events: logins (success/failure), re-authentication, TOTP changes, session revocations, account creation/update/deletion/secret change, settings, key rotation, module and repository operations, API tokens (creation, revocation, refusals, synchronisations started, run reads once per token and per hour, with the token prefix); read-only pages |
 
 ## Paperless, personal data, network
 
@@ -65,7 +65,7 @@ Last review: milestone J2, 2026-11-29.
 | ES-50 | Only required outbound connections, no telemetry | done | Outbound connections: account websites (workers), woob repositories, Paperless, the configured notification services; no telemetry |
 | ES-51 | `HTTP(S)_PROXY`/`NO_PROXY` honoured | done | Passed to workers (woob reads them) and their ports added to the Landlock allow-list |
 | ES-52 | TLS verification never disabled | done | No code path disables it; woob's `_ssl_verify` option is refused; notification addresses whose Apprise service would not verify certificates (`verify=no`) are refused, `PAPERWOOB_APPRISE_URLS` included (checked at start-up) |
-| ES-53 | Unprivileged port; HTTPS + TOTP behind a reverse proxy | partial | Port ≥ 1024 enforced; documentation in `docs/hardening.md` |
+| ES-53 | Unprivileged port; HTTPS + TOTP behind a reverse proxy | done | Port ≥ 1024 enforced; in local mode, TOTP is mandatory as soon as `PAPERWOOB_TRUSTED_PROXIES` is set (an explicit `PAPERWOOB_REQUIRE_TOTP=false` is refused); HTTPS through the proxy documented in `docs/hardening.md` |
 
 ## Security process
 

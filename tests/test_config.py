@@ -312,3 +312,15 @@ def test_allowed_hosts_normalisation(
 @pytest.mark.parametrize("value", ["*", "[evil", "bad_host", "a..b]", "http://x"])
 def test_invalid_allowed_hosts(base_env: dict[str, str], value: str) -> None:
     assert problems_of({**base_env, "PAPERWOOB_ALLOWED_HOSTS": value})
+
+
+def test_totp_is_mandatory_behind_a_reverse_proxy(base_env: dict[str, str]) -> None:
+    """Decision 14.2, ES-53."""
+    behind = {**base_env, "PAPERWOOB_TRUSTED_PROXIES": "172.18.0.0/16"}
+    assert load_settings(behind).require_totp
+    assert not load_settings(base_env).require_totp
+    with pytest.raises(ConfigError, match="REQUIRE_TOTP cannot be false"):
+        load_settings({**behind, "PAPERWOOB_REQUIRE_TOTP": "false"})
+    # Proxy authentication: the proxy owns the login, TOTP included.
+    proxy = load_settings({**behind, "PAPERWOOB_AUTH_MODE": "proxy"})
+    assert not proxy.require_totp

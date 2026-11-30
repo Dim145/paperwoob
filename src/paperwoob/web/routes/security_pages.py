@@ -63,6 +63,7 @@ AUDIT_EVENTS: Final = {
     "api.token_revoked": N_("API token revoked"),
     "api.sync": N_("Synchronisation started through the API"),
     "api.auth_failed": N_("API token refused"),
+    "api.token_used": N_("API token used"),
 }
 
 

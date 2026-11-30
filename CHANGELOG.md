@@ -6,6 +6,14 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed — J6 (in progress)
+
+- TOTP is mandatory for the local login as soon as
+  `PAPERWOOB_TRUSTED_PROXIES` is set (interface behind a reverse proxy,
+  decision 14.2, ES-53); `PAPERWOOB_REQUIRE_TOTP=false` is then refused.
+- API token use is audited: run reads once per token and per hour
+  (`api.token_used`), synchronisations every time.
+
 ### Added — J5 (in progress)
 
 - Scheduled synchronisations (EF-30, EF-38): a global cron schedule, set in
