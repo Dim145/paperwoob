@@ -204,8 +204,14 @@ def test_bug_report_keeps_no_message() -> None:
     assert "Jane" not in text and "FR76" not in text and "Lilas" not in text
     assert '  File "woob_modules/shop/pages.py", line 12, in get' in lines
     assert '  File "site-packages/woob/browser/pages.py", line 3, in x' in lines
-    assert lines[-1] == "something"
-    assert "ValueError" in lines and "woob.exceptions.ParseError" in lines
+    assert lines[-1] == "woob.exceptions.ParseError"
+    assert "ValueError" in lines
+    assert not any("continued" in line or "something" in line for line in lines)
+    # A traceback cut at the top still keeps its frames.
+    assert bug_report_trace(trace[1:3]) == [
+        '  File "woob_modules/shop/pages.py", line 12, in get',
+        '    raise ValueError(f"no contract for {name}")',
+    ]
     report = render_bug_report(
         module="shop",
         details={"exception": "ValueError", "trace": lines, "module_version": "1", "woob": "3.7"},
@@ -324,3 +330,73 @@ def test_module_errors_keep_a_bug_report(unsigned_settings: Settings, fake_modul
         assert "KeyError:" not in trace and "bug-user" not in trace
     finally:
         engine.dispose()
+
+
+def test_bug_report_drops_multiline_messages_and_notes() -> None:
+    import traceback
+
+    # Personal data reaches messages from pages, never from the module's source.
+    page = {"text": "Contract:\n    Bonjour M. Jean DUPONT, contrat 0123\nCustomer 42"}
+
+    def boom() -> None:
+        raise AssertionError(page["text"])
+
+    try:
+        try:
+            boom()
+        except AssertionError as first:
+            first.add_note(page["text"])
+            raise ValueError(page["text"]) from first
+    except ValueError as exc:
+        lines = [line for chunk in traceback.format_exception(exc) for line in chunk.splitlines()]
+    kept = bug_report_trace(lines)
+    text = "\n".join(kept)
+    assert "Jean" not in text and "0123" not in text and "Customer" not in text
+    assert "AssertionError" in kept and "ValueError" in kept
+    assert any("boom()" in line for line in kept)  # source lines stay
+
+
+def test_tokens_are_masked_everywhere_they_can_be_recognised() -> None:
+    from paperwoob.diagnostics import clean_text
+
+    har = _har(
+        _entry(
+            {
+                "method": "GET",
+                "url": "https://site.example/home",
+                "headers": [{"name": "Referer", "value": "https://sso.example/cb?code=AbC&x=1"}],
+            },
+            {
+                "status": 302,
+                "headers": [{"name": "Location", "value": "/next?ticket=T-1&PHPSESSID=s1&page=2"}],
+                "content": {
+                    "mimeType": "application/json",
+                    "text": json.dumps(
+                        {"tokens": {"access": "acc-1", "refresh": ["ref-1"]}, "session": {"id": 7}}
+                    ),
+                },
+            },
+        )
+    )
+    text = clean_har(har, []).decode()
+    for leaked in ("AbC", "T-1", "s1", "acc-1", "ref-1", '"id": 7'):
+        assert leaked not in text, leaked
+    assert "x=1" in text and "page=2" in text
+    line = "DEBUG urllib3: https://site.example:443 GET /cb?code=X1&state=ok HTTP/1.1"
+    assert "X1" not in clean_text(line, []) and "state=ok" in clean_text(line, [])
+
+
+def test_deeply_nested_json_does_not_break_the_cleaning() -> None:
+    deep = "[" * 100_000 + "]" * 100_000
+    assert "unreadable" in clean_har(deep.encode(), []).decode()
+    body = _har(
+        _entry(
+            {"method": "GET", "url": "https://site.example/", "headers": []},
+            {
+                "status": 200,
+                "headers": [],
+                "content": {"mimeType": "application/json", "text": deep},
+            },
+        )
+    )
+    assert json.loads(clean_har(body, []))["log"]["entries"]

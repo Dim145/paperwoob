@@ -83,7 +83,7 @@ design tokens).
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
-| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), end-of-milestone review pending |
+| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), reviewed |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | next |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
@@ -290,6 +290,31 @@ setting. The existing `PAPERWOOB_WOOB_UPDATE_POLICY` and
   shortened, every exception message dropped); the account page links to a
   read-only report and to woob's tracker (URL from woob's package
   metadata). Migration 0005 (`runs.bug_report`).
+
+## J4 end-of-milestone review (2026-11-30)
+
+- Tools: ruff, mypy, bandit, semgrep, hadolint, gitleaks (one false positive,
+  the public woob key fingerprint, in `.gitleaksignore`), trivy (unfixed
+  base-image CVEs assessed in `docs/threat-model.md`), `check-image.sh`,
+  `hardened-run.sh`: clean.
+- Manual review (independent agent): no critical or high finding; the 4
+  medium and 10 low findings were fixed with tests:
+  - turning `PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES` off now disables existing
+    third-party repositories (startup, every catalogue entry point) and
+    `refresh_repository` refuses them;
+  - module archives are bound to the signed index version: the newest file
+    time must match the announced `YYYYmmddHHMM` stamp within ±14 h (woob
+    builds the stamp the same way), which stops validly signed downgrades;
+  - bug reports keep only frames, one source line and markers per frame,
+    and exception types (multi-line messages and notes dropped);
+  - diagnostic cleaning masks sensitive query parameters anywhere (headers,
+    pages, log lines) and every leaf under a sensitive JSON key;
+  - smaller memory bounds for diagnostics, bounded stderr line reads,
+    `RecursionError` handled, busy modules no longer abort
+    `update_modules`, fresh rows for integrity checks, files swapped back
+    when the database update fails, disabled accounts left alone, SOCKS
+    proxies refused cleanly, no second rollback to a faulty version,
+    authentication before account lookups, alerts and icon cache cleared.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

@@ -13,6 +13,7 @@ import contextlib
 import hashlib
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Annotated, Any, Final
 
@@ -20,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from starlette.responses import Response
 
-from paperwoob import audit
+from paperwoob import audit, settings_store
 from paperwoob.config import UpdatePolicy
 from paperwoob.db.models import Account, CatalogueEntry, Module, ModuleEvent, Repository
 from paperwoob.diagnostics import WOOB_TRACKER
@@ -34,10 +35,12 @@ from paperwoob.enums import (
 from paperwoob.messages import N_
 from paperwoob.module_paths import MODULE_NAME_RE, woob_core_version
 from paperwoob.modules.catalogue import (
+    KEYRING_ALERT,
     Offer,
     ensure_official_repository,
     offers,
     refresh_repository,
+    repository_allowed,
     update_module_states,
 )
 from paperwoob.modules.gpg import SignatureError
@@ -547,6 +550,7 @@ def module_page(ctx: CtxDep, name: str) -> Response:
 _PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
 _MAX_ICON_BYTES: Final = 64 * 1024
 _MAX_ICON_SIDE: Final = 512
+_ICON_RETRY_SECONDS: Final = 86400
 
 
 def valid_png(data: bytes) -> bool:
@@ -567,6 +571,9 @@ def module_icon(ctx: CtxDep, name: str) -> Response:
     name = _name(name)
     cache = WoobPaths.under(ctx.settings.data_dir).root / "icons"
     icon, missing = cache / f"{name}.png", cache / f"{name}.none"
+    # "No icon" is remembered for a day only: a network error must not stick.
+    if missing.is_file() and time.time() - missing.stat().st_mtime > _ICON_RETRY_SECONDS:
+        missing.unlink(missing_ok=True)
     if not icon.is_file() and not missing.is_file():
         offer = offers(ctx.db).get(name)
         if offer is None:
@@ -752,6 +759,8 @@ def save_priority(ctx: CtxDep, repository_id: int) -> Response:
     """WM-14: the highest priority wins when several repositories offer a module."""
     require_reauth(ctx, "/modules?tab=repositories")
     repository = _repository(ctx, repository_id)
+    if not repository_allowed(repository, ctx.settings):
+        raise HTTPException(status_code=403)
     try:
         priority = max(-100, min(int(ctx.form.get("priority")), 100))
     except ValueError:
@@ -769,6 +778,12 @@ def save_priority(ctx: CtxDep, repository_id: int) -> Response:
     return ctx.redirect("/modules?tab=repositories&msg=repository_saved")
 
 
+def _clear_keyring_alert(ctx: Ctx, url: str) -> None:
+    alert = settings_store.get_alert(ctx.db, KEYRING_ALERT)
+    if alert and alert.get("kind") == url:
+        settings_store.clear_alert(ctx.db, KEYRING_ALERT)
+
+
 def _repository(ctx: Ctx, repository_id: int) -> Repository:
     repository = ctx.db.get(Repository, repository_id)
     if repository is None:
@@ -780,7 +795,11 @@ def _repository(ctx: Ctx, repository_id: int) -> Repository:
 def toggle_repository(ctx: CtxDep, repository_id: int) -> Response:
     require_reauth(ctx, "/modules?tab=repositories")
     repository = _repository(ctx, repository_id)
+    if not repository.enabled and not repository_allowed(repository, ctx.settings):
+        raise HTTPException(status_code=403)
     repository.enabled = not repository.enabled
+    if not repository.enabled:
+        _clear_keyring_alert(ctx, repository.url)
     audit.record(
         ctx.db,
         "repository.enabled" if repository.enabled else "repository.disabled",
@@ -798,6 +817,7 @@ def remove_repository(ctx: CtxDep, repository_id: int) -> Response:
     if repository.url == official_repository_url():
         raise HTTPException(status_code=400)
     audit.record(ctx.db, "repository.removed", actor=ctx.actor, target=repository.url)
+    _clear_keyring_alert(ctx, repository.url)
     # Installed modules keep their files; they lose their update source.
     ctx.db.delete(repository)
     ctx.db.commit()

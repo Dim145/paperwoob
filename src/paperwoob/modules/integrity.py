@@ -204,9 +204,14 @@ def _compare(name: str, module: Module, directory: Path) -> Problem | None:
 def check_integrity(session: Session, settings: Settings) -> IntegrityReport:
     """Compare the installed modules directory with the recorded manifests."""
     modules_dir = installed_modules_dir(settings)
+    # Fresh rows: another process may have just installed a new version.
     installed = {
         module.name: module
-        for module in session.scalars(select(Module).where(Module.installed_version.is_not(None)))
+        for module in session.scalars(
+            select(Module)
+            .where(Module.installed_version.is_not(None))
+            .execution_options(populate_existing=True)
+        )
     }
     unexpected: list[str] = []
     if modules_dir.is_dir():
@@ -235,6 +240,8 @@ def record(session: Session, report: IntegrityReport, *, actor: str) -> None:
         module.status = ModuleStatus.TAMPERED
         module.status_message = problem.reason
         for account in session.scalars(select(Account).where(Account.module == problem.module)):
+            if account.status is AccountStatus.DISABLED:
+                continue
             account.status = AccountStatus.MODULE_TAMPERED
             account.status_message = (
                 f"module {problem.module}: files differ from the signed version"

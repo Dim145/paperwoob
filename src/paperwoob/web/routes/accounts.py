@@ -59,6 +59,8 @@ MESSAGES: Final = {
 
 
 def _account(ctx: Ctx, account_id: int) -> Account:
+    # Authentication first: a 404 must not tell visitors which ids exist.
+    require_user(ctx)
     account = ctx.db.get(Account, account_id)
     if account is None:
         raise HTTPException(status_code=404)

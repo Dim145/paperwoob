@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from conftest import FAKE_MODULES
 from module_repo import BASE, FakeRepository, FakeVerifier, make_tarball
 from paperwoob.accounts import AccountService
-from paperwoob.config import Settings
+from paperwoob.config import Settings, load_settings
 from paperwoob.db.models import AuditLog, Module, Repository
 from paperwoob.enums import AccountStatus, RepositoryKind
 from paperwoob.modules.catalogue import refresh_repository
@@ -23,6 +23,12 @@ from paperwoob.storage import prepare_data_dir
 from paperwoob.vault import Vault
 
 OFFICIAL = "https://updates.woob.tech/3/main/"
+
+
+@pytest.fixture
+def settings(base_env: dict[str, str]) -> Settings:
+    """The fake repository is a third-party one: custom repositories allowed."""
+    return load_settings({**base_env, "PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES": "true"})
 
 
 def _spec(kind: str = "text", *, required: bool = False, masked: bool = False, choices=None):  # type: ignore[no-untyped-def]
@@ -88,7 +94,9 @@ def _fake_module_archive(variant: bool = False) -> bytes:
         "__init__.py": (FAKE_MODULES / "paperwoob_fake" / "__init__.py").read_bytes(),
         "module.py": source.encode(),
     }
-    return make_tarball("paperwoob_fake", files)
+    return make_tarball(
+        "paperwoob_fake", files, version="202611300000" if variant else "202502281228"
+    )
 
 
 @pytest.fixture

@@ -79,10 +79,10 @@ logger = logging.getLogger("paperwoob.worker")
 MAX_DOCUMENT_SIZE: Final = 100 * 1024 * 1024
 #: Bounded memory for the captured stderr of one worker.
 _MAX_STDERR_LINES: Final = 2000
-_MAX_DIAGNOSTIC_LINES: Final = 50_000
-#: Bounded capture read back from a diagnostic worker.
-MAX_DIAGNOSTIC_FILES: Final = 64
-MAX_DIAGNOSTIC_BYTES: Final = 64 * 1024 * 1024
+_MAX_DIAGNOSTIC_LINES: Final = 10_000
+#: Bounded capture read back from a diagnostic worker (main process memory).
+MAX_DIAGNOSTIC_FILES: Final = 16
+MAX_DIAGNOSTIC_BYTES: Final = 24 * 1024 * 1024
 _MAX_LINE: Final = 4000
 #: Questions accepted within one request; a worker asking more is killed.
 MAX_INTERACTIONS_PER_REQUEST: Final = 10
@@ -402,7 +402,8 @@ class WorkerSession:
         if stream is None:
             return
         with contextlib.suppress(ValueError, OSError):  # stream closed during shutdown
-            for raw in stream:
+            # Bounded reads: a worker cannot make the main process hold a huge line.
+            for raw in iter(lambda: stream.readline(_MAX_LINE), b""):
                 line = raw.decode("utf-8", "replace").rstrip("\r\n")[:_MAX_LINE]
                 line = redact(line, self._secrets)
                 self._stderr.append(line)

@@ -21,6 +21,7 @@ from paperwoob.db.engine import create_db_engine
 from paperwoob.db.migrate import MigrationError, upgrade_to_head
 from paperwoob.hardening import harden_process, is_linux
 from paperwoob.logging_setup import configure_logging, registry
+from paperwoob.modules.catalogue import ensure_official_repository
 from paperwoob.modules.gpg import find_gpgv
 from paperwoob.modules.integrity import verify_installed
 from paperwoob.reaper import OrphanReaper
@@ -132,6 +133,9 @@ def _check_modules(settings: Settings) -> None:
     engine = create_db_engine(settings.database_path)
     try:
         with Session(engine) as session:
+            # WM-12/13: repositories the environment no longer allows are disabled.
+            ensure_official_repository(session, settings)
+            session.commit()
             report = verify_installed(session, settings, actor="startup")
     except Exception:
         logger.exception("woob module integrity check failed")

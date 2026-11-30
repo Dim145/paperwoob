@@ -50,6 +50,12 @@ OFFICIAL = "https://updates.woob.tech/3/main/"
 
 
 @pytest.fixture
+def settings(base_env: dict[str, str]) -> Settings:
+    """The fake repository is a third-party one: custom repositories allowed."""
+    return load_settings({**base_env, "PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES": "true"})
+
+
+@pytest.fixture
 def router(settings: Settings) -> Iterator[tuple[FakeRepository, respx.MockRouter]]:
     prepare_data_dir(settings.data_dir)
     fake = FakeRepository()
@@ -216,13 +222,16 @@ def test_rollback_goes_back_offline_and_freezes(
     )
     assert "v1" in (target / "module.py").read_text()
     module = _module(session)
-    assert (module.installed_version, module.previous_version) == (OLD, NEW)
+    # No way to "roll back" to the faulty version afterwards.
+    assert (module.installed_version, module.previous_version) == (OLD, None)
     assert module.update_policy is ModuleUpdatePolicy.FROZEN
     assert module.status is ModuleStatus.UPDATE_AVAILABLE
     assert verify_installed(session, settings, actor="test").ok
     paths = WoobPaths.under(settings.data_dir)
-    assert archive_path(paths, "bouygues", NEW).is_file()
-    assert module.previous_version_archive == str(archive_path(paths, "bouygues", NEW))
+    assert not archive_path(paths, "bouygues", NEW).is_file()
+    assert module.previous_version_archive is None
+    with pytest.raises(ModuleInstallError, match="no previous version"):
+        rollback_module(session, settings, "bouygues", actor="admin", verifier=verifier)
 
     # Frozen: neither a manual installation nor an update brings NEW back.
     with pytest.raises(ModuleInstallError, match="frozen"):
@@ -389,3 +398,92 @@ def test_confined_launcher(tmp_path: Path) -> None:
         pytest.skip("Landlock unavailable: confinement itself not testable here")
     assert _confined("auto", home, allowed, command=[cat, str(secret / "data")]) != 0
     assert _confined("off", home, allowed, command=[cat, str(secret / "data")]) == 0
+
+
+def test_a_busy_module_does_not_stop_the_other_updates(
+    session: Session, settings: Settings, repo: FakeRepository, verifier: FakeVerifier
+) -> None:
+    from paperwoob.modules import installer as installer_module
+    from paperwoob.modules.integrity import ModulesBusyError
+
+    _install(session, settings, verifier, repo, "bouygues")
+    _install(session, settings, verifier, repo, "orange")
+    repo.add("bouygues", NEW, marker="v2")
+    repo.add("orange", NEW, marker="v2")
+    repo.update += 1
+    real = installer_module.install_module
+    calls: list[str] = []
+
+    def flaky(db: Session, conf: Settings, name: str, **kwargs: object):  # type: ignore[no-untyped-def]
+        calls.append(name)
+        if name == "bouygues":
+            raise ModulesBusyError("a synchronisation is using the modules")
+        return real(db, conf, name, **kwargs)  # type: ignore[arg-type]
+
+    from paperwoob.modules import management
+
+    original = management.install_module
+    management.install_module = flaky  # type: ignore[assignment]
+    try:
+        report = update_modules(
+            session, settings, actor="auto-update", honour_policies=True, verifier=verifier
+        )
+    finally:
+        management.install_module = original  # type: ignore[assignment]
+    assert calls == ["bouygues", "orange"]
+    assert [r.name for r in report.updated] == ["orange"]
+    assert report.errors and "bouygues" in report.errors[0]
+
+
+def test_a_failed_commit_puts_the_previous_files_back(
+    session: Session,
+    settings: Settings,
+    repo: FakeRepository,
+    verifier: FakeVerifier,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(session, settings, verifier, repo)
+    target = installed_modules_dir(settings) / "bouygues"
+    before = (target / "module.py").read_text()
+    repo.add("bouygues", NEW, marker="v2")
+    repo.update += 1
+    refresh_repository(
+        session,
+        settings,
+        session.scalars(select(Repository).where(Repository.url == BASE)).one(),
+        actor="t",
+        verifier=verifier,
+    )
+    real_commit = session.commit
+    calls = {"n": 0}
+
+    def failing_commit() -> None:
+        calls["n"] += 1
+        # The refresh inside install_module commits first; the deploy commit fails.
+        if calls["n"] >= 2:
+            raise RuntimeError("database is locked")
+        real_commit()
+
+    monkeypatch.setattr(session, "commit", failing_commit)
+    with pytest.raises(RuntimeError, match="locked"):
+        install_module(session, settings, "bouygues", actor="t", verifier=verifier)
+    monkeypatch.undo()
+    assert (target / "module.py").read_text() == before
+    assert verify_installed(session, settings, actor="test").ok
+
+
+def test_disabled_accounts_stay_disabled_when_their_module_is_altered(
+    session: Session, settings: Settings, repo: FakeRepository, verifier: FakeVerifier
+) -> None:
+    _install(session, settings, verifier, repo)
+    service = AccountService(session, Vault(settings.secret_keys))
+    active = service.create("Active", "bouygues", {})
+    paused = service.create("Paused", "bouygues", {})
+    paused.status = AccountStatus.DISABLED
+    session.commit()
+    (installed_modules_dir(settings) / "bouygues" / "module.py").write_text("# altered\n")
+    verify_installed(session, settings, actor="test")
+    session.expire_all()
+    assert service.get("Active").status is AccountStatus.MODULE_TAMPERED
+    assert service.get("Paused").status is AccountStatus.DISABLED
+    assert active.id != paused.id

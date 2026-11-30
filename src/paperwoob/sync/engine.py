@@ -29,6 +29,7 @@ from paperwoob.diagnostics import (
     bug_report_trace,
     build_archive,
     clean_har,
+    clean_text,
     secret_variants,
 )
 from paperwoob.enums import (
@@ -498,7 +499,9 @@ class SyncEngine:
                 if diagnostic:
                     # Cleaned here, while the secrets are known; DEBUG lines stay out
                     # of the run log stored in the database.
-                    report.worker_log = [redact(line, capture_secrets) for line in worker.log_lines]
+                    report.worker_log = [
+                        clean_text(line, capture_secrets) for line in worker.log_lines
+                    ]
                     report.diagnostic_files = {
                         name: clean_har(data, capture_secrets) if name.endswith(".har") else b""
                         for name, data in worker.diagnostic_files.items()

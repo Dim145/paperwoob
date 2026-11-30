@@ -109,6 +109,21 @@ uses [Semantic Versioning](https://semver.org/).
     small PNG files (WM-20, ES-28); the dashboard counts the updates
     available (WM-23).
 
+### Security — J4 review
+
+- Third-party repositories are disabled as soon as
+  `PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES` is turned off, and never refreshed.
+- A module archive must be the version announced by the signed index
+  (newest file time), which stops downgrades with older signed archives.
+- Bug reports drop multi-line exception messages and notes.
+- Diagnostic archives also mask sensitive query parameters in headers, pages
+  and log lines, and every value under a sensitive JSON key.
+- Robustness: bounded memory for diagnostics and worker output lines, deep
+  JSON handled, an update blocked by a running synchronisation no longer
+  stops the others, files are put back if the database update fails, no
+  second rollback to the faulty version, account pages require login before
+  looking up the account.
+
 ### Added — J3 (web interface and its security base)
 
 - Setup wizard behind a one-time installation token printed in the logs

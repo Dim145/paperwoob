@@ -381,3 +381,12 @@ def unsigned_web(
 def test_unsigned_modules_keep_a_permanent_warning(unsigned_web: Web) -> None:
     for path in ("/", "/modules", "/accounts", "/settings"):
         assert "Unsigned woob modules are allowed" in unsigned_web.ui.get(path).text, path
+
+
+def test_account_ids_are_not_revealed_before_login(web: Web) -> None:
+    from web_helpers import Browser as Anonymous
+
+    visitor = Anonymous(web.ui.app)
+    for path in ("/accounts/1", "/accounts/9999", "/accounts/9999/diagnostic"):
+        response = visitor.get(path)
+        assert response.status_code in {302, 303}, path

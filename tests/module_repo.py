@@ -12,6 +12,7 @@ import io
 import tarfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -45,21 +46,31 @@ def module_files(name: str, marker: str = "v1") -> dict[str, bytes]:
     }
 
 
+def stamp_time(version: str) -> float:
+    """File time of a module built at ``version`` in UTC+1, like woob's servers."""
+    built = datetime.strptime(version, "%Y%m%d%H%M").replace(tzinfo=UTC)
+    return (built - timedelta(hours=1)).timestamp()
+
+
 def make_tarball(
     name: str,
     files: dict[str, bytes],
     extra: Callable[[tarfile.TarFile], None] | None = None,
+    version: str = "202611300000",
 ) -> bytes:
     buffer = io.BytesIO()
+    mtime = stamp_time(version)
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         directory = tarfile.TarInfo(name)
         directory.type = tarfile.DIRTYPE
         directory.mode = 0o2755
+        directory.mtime = int(mtime)
         tar.addfile(directory)
         for path, content in files.items():
             info = tarfile.TarInfo(f"{name}/{path}")
             info.size = len(content)
             info.mode = 0o644
+            info.mtime = int(mtime)
             tar.addfile(info, io.BytesIO(content))
         if extra is not None:
             extra(tar)
@@ -97,7 +108,11 @@ class FakeRepository:
         marker: str = "v1",
         **kwargs: object,
     ) -> None:
-        data = archive if archive is not None else make_tarball(name, module_files(name, marker))
+        data = (
+            archive
+            if archive is not None
+            else make_tarball(name, module_files(name, marker), version=version)
+        )
         self.entries[name] = Entry(version=version, archive=data, **kwargs)  # type: ignore[arg-type]
 
     def index(self) -> bytes:

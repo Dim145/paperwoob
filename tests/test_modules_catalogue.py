@@ -10,7 +10,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from module_repo import BASE, FakeRepository, FakeVerifier
-from paperwoob.config import Settings
+from paperwoob.config import Settings, load_settings
 from paperwoob.db.models import AuditLog, CatalogueEntry, Module, ModuleEvent, Repository
 from paperwoob.enums import ModuleEventKind, ModuleStatus, RepositoryKind
 from paperwoob.modules import index as index_module
@@ -24,6 +24,12 @@ from paperwoob.modules.index import IndexFormatError, is_compatible, parse_index
 from paperwoob.modules.repository import KeyringRejectedError, RepositoryUntrustedError
 
 HEADER = "[DEFAULT]\nname = main\nupdate = 202611300000\nmaintainer = Team\nsigned = 1\n\n"
+
+
+@pytest.fixture
+def settings(base_env: dict[str, str]) -> Settings:
+    """The fake repository is a third-party one: custom repositories allowed."""
+    return load_settings({**base_env, "PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES": "true"})
 
 
 # --------------------------------------------------------------------------- parsing
@@ -237,3 +243,21 @@ def test_official_repository_is_pinned_by_the_settings(engine: Engine, settings:
         assert repository.kind is RepositoryKind.SIGNED
         assert repository.keyring_fingerprint == settings.woob_keyring_fingerprint
         assert ensure_official_repository(session, settings).id == repository.id
+
+
+def test_third_party_repositories_follow_their_flag(
+    engine: Engine, base_env: dict[str, str], repo: FakeRepository
+) -> None:
+    from paperwoob.modules.catalogue import repository_allowed
+
+    strict = load_settings(base_env)  # PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES unset
+    with Session(engine) as session:
+        repository = _repository(session, repo)
+        assert not repository_allowed(repository, strict)
+        with pytest.raises(RepositoryUntrustedError, match="not allowed"):
+            refresh_repository(session, strict, repository, actor="t", verifier=FakeVerifier())
+        ensure_official_repository(session, strict)
+        session.commit()
+        session.refresh(repository)
+        assert not repository.enabled
+        assert session.scalar(select(AuditLog).where(AuditLog.event == "repository.disabled"))

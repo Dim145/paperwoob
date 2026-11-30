@@ -14,7 +14,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from module_repo import BASE, FINGERPRINT, FakeRepository, FakeVerifier, make_tarball, module_files
-from paperwoob.config import Settings
+from paperwoob.config import Settings, load_settings
 from paperwoob.db.models import AuditLog, Module, ModuleEvent, Repository
 from paperwoob.enums import ModuleEventKind, ModuleStatus, RepositoryKind
 from paperwoob.module_paths import installed_modules_dir, resolve_module_dir
@@ -34,6 +34,12 @@ from paperwoob.storage import WoobPaths, prepare_data_dir
 
 OLD = "202502281228"
 NEW = "202611300000"
+
+
+@pytest.fixture
+def settings(base_env: dict[str, str]) -> Settings:
+    """The fake repository is a third-party one: custom repositories allowed."""
+    return load_settings({**base_env, "PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES": "true"})
 
 
 @pytest.fixture
@@ -74,7 +80,7 @@ def test_install_verifies_extracts_and_records(
     session: Session, settings: Settings, repo: FakeRepository, verifier: FakeVerifier
 ) -> None:
     files = {**module_files("bouygues"), "__pycache__/module.cpython-313.pyc": b"bytecode"}
-    repo.add("bouygues", OLD, archive=make_tarball("bouygues", files))
+    repo.add("bouygues", OLD, archive=make_tarball("bouygues", files, version=OLD))
     [result] = _install(session, settings, verifier)
     assert (result.event, result.from_version, result.to_version) == (
         ModuleEventKind.INSTALL,
@@ -108,7 +114,11 @@ def test_update_keeps_the_previous_archive(
 ) -> None:
     paths = WoobPaths.under(settings.data_dir)
     target = installed_modules_dir(settings) / "bouygues"
-    repo.add("bouygues", OLD, archive=make_tarball("bouygues", {"__init__.py": b"", "old.py": b""}))
+    repo.add(
+        "bouygues",
+        OLD,
+        archive=make_tarball("bouygues", {"__init__.py": b"", "old.py": b""}, version=OLD),
+    )
     _install(session, settings, verifier)
 
     repo.add("bouygues", NEW, marker="v2")
@@ -324,3 +334,30 @@ def test_an_interrupted_swap_is_repaired(tmp_path: Path) -> None:
     assert (modules / "bouygues" / "__init__.py").read_text() == "# kept\n"
     assert not (modules / "orange").exists()
     assert list(staging.iterdir()) == []
+
+
+def test_an_older_signed_archive_is_refused(
+    session: Session, settings: Settings, repo: FakeRepository, verifier: FakeVerifier
+) -> None:
+    # A validly signed archive of an older version served for the new one.
+    repo.add(
+        "bouygues", NEW, archive=make_tarball("bouygues", module_files("bouygues"), version=OLD)
+    )
+    with pytest.raises(installer.ArchiveVersionError, match="not version"):
+        _install(session, settings, verifier)
+    assert session.get(Module, "bouygues") is None
+    assert not (installed_modules_dir(settings) / "bouygues").exists()
+    assert not archive_path(WoobPaths.under(settings.data_dir), "bouygues", NEW).exists()
+    assert session.scalar(select(AuditLog).where(AuditLog.event == "module.version_mismatch"))
+
+
+@pytest.mark.parametrize(
+    ("hours", "accepted"), [(0, True), (1, True), (-13.9, True), (14.1, False), (-24 * 30, False)]
+)
+def test_archive_time_must_match_the_announced_version(hours: float, accepted: bool) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    announced = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    newest = (announced - timedelta(hours=hours)).timestamp()
+    assert installer.archive_matches_version(newest, "202611301000") is accepted
+    assert not installer.archive_matches_version(newest, "not-a-version")

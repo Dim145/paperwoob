@@ -69,6 +69,41 @@ class Offer:
     repository: Repository
 
 
+def repository_allowed(repository: Repository, settings: Settings) -> bool:
+    """WM-12, WM-13: third-party and unsigned repositories follow their flags."""
+    if repository.url == official_repository_url():
+        return True
+    if repository.kind is RepositoryKind.SIGNED:
+        return settings.allow_custom_repositories
+    return settings.allow_unsigned_repositories
+
+
+def apply_repository_flags(session: Session, settings: Settings, *, actor: str) -> list[str]:
+    """Disable the repositories the environment no longer allows; returns their URLs.
+
+    Turning ``PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES`` off must stop third-party
+    code, not only the addition of new repositories.
+    """
+    disabled = []
+    for repository in session.scalars(select(Repository).where(Repository.enabled.is_(True))):
+        if repository_allowed(repository, settings):
+            continue
+        repository.enabled = False
+        repository.last_error = "disabled: not allowed by the environment"
+        audit.record(
+            session,
+            "repository.disabled",
+            actor=actor,
+            target=repository.url,
+            details={"reason": "environment"},
+        )
+        disabled.append(repository.url)
+    if disabled:
+        session.flush()
+        update_module_states(session)
+    return disabled
+
+
 def ensure_official_repository(session: Session, settings: Settings) -> Repository:
     url = official_repository_url()
     repository = session.scalar(select(Repository).where(Repository.url == url))
@@ -78,6 +113,7 @@ def ensure_official_repository(session: Session, settings: Settings) -> Reposito
     # The pin of the image (or PAPERWOOB_WOOB_KEYRING_FINGERPRINT) is authoritative.
     repository.keyring_fingerprint = settings.woob_keyring_fingerprint
     session.flush()
+    apply_repository_flags(session, settings, actor=audit.SYSTEM_ACTOR)
     return repository
 
 
@@ -128,6 +164,11 @@ def refresh_repository(
     """Fetch, verify and store one repository index. Commits the session."""
     if repository.kind is not RepositoryKind.SIGNED:
         raise RepositoryError(f"{repository.url}: only signed repositories can be refreshed")
+    if not repository_allowed(repository, settings):
+        raise RepositoryUntrustedError(
+            f"{repository.url}: third-party repositories are not allowed "
+            "(PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES)"
+        )
     if not repository.enabled:
         raise RepositoryError(f"{repository.url}: repository disabled")
     url = repository.url

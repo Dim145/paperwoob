@@ -36,6 +36,7 @@ import tarfile
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -86,6 +87,28 @@ _RENAME_EXCHANGE: Final = 2
 
 class ModuleInstallError(Exception):
     """The module cannot be installed. The message is safe to show and log."""
+
+
+class ArchiveVersionError(ModuleInstallError):
+    """The archive is not the version announced by the signed index."""
+
+
+#: woob stamps a module version with the newest file time of its tree, in the
+#: local time of the machine that built the repository (``get_tree_mtime`` in
+#: woob 3.7; checked on the official ``bouygues``, ``ameli``, ``payfit``:
+#: index = newest file time in UTC + 1 h). The archive URL is not versioned and
+#: its signature does not cover the version: comparing both, with room for any
+#: time zone, stops a validly signed but older archive (downgrade).
+_VERSION_SLACK: Final = timedelta(hours=14, minutes=1)
+
+
+def archive_matches_version(newest: float, version: str) -> bool:
+    try:
+        announced = datetime.strptime(version, "%Y%m%d%H%M").replace(tzinfo=UTC)
+        built = datetime.fromtimestamp(newest, UTC)
+    except (ValueError, OverflowError, OSError):
+        return False
+    return abs(built - announced) <= _VERSION_SLACK
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,11 +180,22 @@ def select_members(tar: tarfile.TarFile, name: str) -> list[tarfile.TarInfo]:
     return selected
 
 
-def extract_module(archive: bytes, name: str, destination: Path) -> dict[str, str]:
-    """Extract ``name`` into ``destination/name``; return its integrity manifest."""
+def extract_module(
+    archive: bytes, name: str, destination: Path, *, version: str | None = None
+) -> dict[str, str]:
+    """Extract ``name`` into ``destination/name``; return its integrity manifest.
+
+    With ``version``, the archive must be that version (see
+    :func:`archive_matches_version`)."""
     try:
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
             members = select_members(tar, name)
+            newest = max(member.mtime for member in members if member.isreg())
+            if version is not None and not archive_matches_version(newest, version):
+                raise ArchiveVersionError(
+                    f"the archive of {name} is not version {version} announced by the signed "
+                    "index (older archive served?): refused"
+                )
             tar.extractall(destination, members=members, filter="data")
     except (tarfile.TarError, EOFError, OSError, ValueError) as exc:
         raise ModuleInstallError(f"unreadable module archive ({type(exc).__name__})") from None
@@ -225,9 +259,14 @@ def _exchange(first: Path, second: Path) -> bool:
     raise OSError(code, os.strerror(code))
 
 
-def _swap(staged: Path, target: Path, work: Path) -> None:
+def _swap(staged: Path, target: Path, work: Path) -> Callable[[], None]:
+    """Put ``staged`` in place of ``target``; return how to undo it."""
     if target.exists() and _exchange(staged, target):
-        return  # the old version is now at ``staged`` and goes with ``work``
+        # The old version is now at ``staged`` and goes away with ``work``.
+        def exchange_back() -> None:
+            _exchange(staged, target)
+
+        return exchange_back
     old = work / "old"
     if target.exists():
         target.rename(old)
@@ -237,6 +276,13 @@ def _swap(staged: Path, target: Path, work: Path) -> None:
         if old.exists() and not target.exists():
             old.rename(target)
         raise
+
+    def undo() -> None:
+        target.rename(work / "failed")
+        if old.exists():
+            old.rename(target)
+
+    return undo
 
 
 def archive_path(paths: WoobPaths, name: str, version: str) -> Path:
@@ -309,6 +355,7 @@ def deploy(
     archive: bytes,
     signature: bytes,
     record: Callable[[dict[str, str]], None],
+    check_version: bool = False,
 ) -> dict[str, str]:
     """Extract a verified archive and swap it in; ``record`` updates the database.
 
@@ -317,16 +364,24 @@ def deploy(
     """
     work = Path(tempfile.mkdtemp(prefix=f"{name}.", dir=staging))
     try:
-        manifest = extract_module(archive, name, work / "new")
+        manifest = extract_module(
+            archive, name, work / "new", version=version if check_version else None
+        )
         # Archives first: a failure here leaves the installed module untouched.
         _keep_archive(paths, name, version, archive, signature)
         modules_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with swap_lock(paths, exclusive=True):
-            _swap(work / "new" / name, modules_dir / name, work)
-            record(manifest)
-            session.flush()
-            update_module_states(session)
-            session.commit()
+            undo = _swap(work / "new" / name, modules_dir / name, work)
+            try:
+                record(manifest)
+                session.flush()
+                update_module_states(session)
+                session.commit()
+            except BaseException:
+                # Files and database stay consistent: the previous files return.
+                session.rollback()
+                undo()
+                raise
     except OSError as exc:
         raise ModuleInstallError(f"cannot write module {name!r} ({exc.strerror})") from None
     finally:
@@ -551,17 +606,29 @@ def _install_one(
             },
         )
 
-    deploy(
-        session,
-        paths,
-        staging,
-        installed_modules_dir(settings),
-        name=name,
-        version=version,
-        archive=archive,
-        signature=signature,
-        record=record,
-    )
+    try:
+        deploy(
+            session,
+            paths,
+            staging,
+            installed_modules_dir(settings),
+            name=name,
+            version=version,
+            archive=archive,
+            signature=signature,
+            record=record,
+            check_version=True,
+        )
+    except ArchiveVersionError as exc:
+        audit.record(
+            session,
+            "module.version_mismatch",
+            actor=actor,
+            target=name,
+            details={"version": version, "error": str(exc)},
+        )
+        session.commit()
+        raise
     installed = session.get(Module, name)
     previous = installed.previous_version if installed is not None else None
     prune_archives(paths, name, {version} | ({previous} if previous else set()))

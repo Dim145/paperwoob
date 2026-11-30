@@ -127,6 +127,13 @@ def _proxy_from_environment() -> str | None:
     for name in _PROXY_VARIABLES:
         value = os.environ.get(name, "").strip()
         if value:
+            if urlsplit(value if "://" in value else f"http://{value}").scheme not in {
+                "http",
+                "https",
+            }:
+                raise RepositoryUnavailableError(
+                    f"{name}: only http:// and https:// proxies are supported for woob repositories"
+                )
             return value
     return None
 

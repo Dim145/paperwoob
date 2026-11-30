@@ -345,3 +345,9 @@ def test_end_to_end_with_real_signatures(keys: Keys) -> None:
         router.get(BASE + "modules.list").respond(200, content=INDEX + b"[evil]\n")
         with pytest.raises(RepositoryUntrustedError):
             fetch_signed_index(BASE, _sha256(keys.keyring))
+
+
+def test_socks_proxies_are_refused_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALL_PROXY", "socks5://proxy.example:1080")
+    with pytest.raises(RepositoryUnavailableError, match="http:// and https:// proxies"):
+        RepositoryClient()

@@ -71,3 +71,24 @@ not try to protect against.
 - The primary defence against malicious modules remains the signature chain,
   the pinned keyring and the integrity checks; process isolation is defence in
   depth, not a sandbox for hostile code.
+
+## Unfixed vulnerabilities of the base image (reviewed 2026-11-30)
+
+Trivy reports HIGH vulnerabilities of Debian 13 packages that have no fixed
+version yet (CI uses `ignore-unfixed`). Those that touch code paperwoob
+relies on were checked against how it is used:
+
+- **CVE-2026-82049** (CPython `tarfile`: a hard link to a symbolic link
+  escapes the `data` filter). paperwoob refuses every link and special file
+  of a module archive before extracting it, and only extracts archives whose
+  signature was verified (`paperwoob.modules.installer.select_members`):
+  the vulnerable path is never reached.
+- **CVE-2026-19553** (CPython `SSLContext.wrap_bio()` without
+  `server_hostname` skips hostname checks). The HTTP clients use
+  `wrap_socket` with the host name; the only `wrap_bio` use (httpcore
+  TLS-in-TLS through an HTTPS proxy) passes the host name as well.
+- The others (expat, sqlite FTS5 and sessions, ncurses, util-linux, OpenSSL
+  QUIC, `html.parser` CPU) concern features paperwoob does not expose to
+  untrusted input in the main process (no XML parsing, no FTS5 or session
+  extension, no terminal UI, no QUIC); module code that parses untrusted
+  HTML runs in confined workers. They are re-checked at every image update.

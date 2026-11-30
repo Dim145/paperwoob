@@ -40,13 +40,15 @@ from paperwoob.logging_setup import MASK, redact
 
 #: Largest archive kept in memory.
 MAX_ARCHIVE_BYTES: Final = 48 * 1024 * 1024
-_MAX_HAR_BYTES: Final = 64 * 1024 * 1024
-_MAX_LOG_LINES: Final = 50_000
+_MAX_HAR_BYTES: Final = 24 * 1024 * 1024
+_MAX_LOG_LINES: Final = 10_000
 
 _SENSITIVE_NAME: Final = re.compile(
     r"(?i)(pass|pwd|secret|token|auth|session|sess_?id|cookie|otp|pin|cvv|csrf|xsrf|"
     r"code|key|signature|credential|nonce|assertion|ticket)"
 )
+#: ``name=value`` after ``?``, ``&`` or ``;`` (query strings, cookies, form bodies).
+_QUERY_PAIR: Final = re.compile(r"(?<=[?&;])([^=&;#\s\"'<>]{1,128})=([^&;#\s\"'<>]*)")
 _SENSITIVE_HEADERS: Final = frozenset(
     {"cookie", "set-cookie", "authorization", "proxy-authorization", "x-api-key"}
 )
@@ -65,9 +67,10 @@ What it contains
 
 What was removed
   Known secrets (account parameters, typed secrets, session values),
-  cookies, Authorization headers, and every value whose name looks like a
-  password, token or code were replaced with "{mask}". Binary bodies
-  (PDF, images) were removed.
+  cookies, Authorization headers, and the values whose name looks like a
+  password, token, session or code (in addresses, headers, forms and JSON)
+  were replaced with "{mask}". Binary bodies (PDF, images) were removed.
+  Tokens without such a name cannot be recognised and may remain.
 
 What remains
   The text of the pages and API answers of the website: they contain
@@ -97,10 +100,21 @@ def secret_variants(values: Iterable[str]) -> list[str]:
     return sorted(variants, key=len, reverse=True)
 
 
-def _clean(text: str, secrets: list[str]) -> str:
+def _mask_query_pair(match: re.Match[str]) -> str:
+    name = match.group(1)
+    return f"{name}={MASK}" if _SENSITIVE_NAME.search(name) else match.group(0)
+
+
+def clean_text(text: str, secrets: list[str]) -> str:
+    """Known secrets (all their encodings, see :func:`secret_variants`), query
+    parameters with a sensitive name anywhere in the text (addresses in
+    headers, pages or log lines), then the generic log masking."""
     for secret in secrets:
         text = text.replace(secret, MASK)
-    return redact(text)
+    return redact(_QUERY_PAIR.sub(_mask_query_pair, text))
+
+
+_clean = clean_text
 
 
 def _clean_url(url: str, secrets: list[str]) -> str:
@@ -115,13 +129,20 @@ def _clean_url(url: str, secrets: list[str]) -> str:
     return _clean(urlunsplit(parts._replace(query=query)), secrets)
 
 
+def _mask_all(value: Any) -> Any:
+    """Every leaf below a sensitive key (``{"tokens": {"access": ...}}``)."""
+    if isinstance(value, dict):
+        return {key: _mask_all(v) for key, v in value.items()}
+    if isinstance(value, list):
+        return [_mask_all(item) for item in value]
+    return MASK
+
+
 def _mask_json(value: Any, secrets: list[str]) -> Any:
     if isinstance(value, dict):
         return {
-            key: MASK
-            if isinstance(key, str)
-            and _SENSITIVE_NAME.search(key)
-            and not isinstance(v, dict | list)
+            key: _mask_all(v)
+            if isinstance(key, str) and _SENSITIVE_NAME.search(key)
             else _mask_json(v, secrets)
             for key, v in value.items()
         }
@@ -136,7 +157,7 @@ def _clean_text_body(text: str, mime: str, secrets: list[str]) -> str:
     if "json" in mime:
         try:
             return json.dumps(_mask_json(json.loads(text), secrets), ensure_ascii=False)
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
     if "x-www-form-urlencoded" in mime:
         return "&".join(
@@ -197,7 +218,7 @@ def clean_har(data: bytes, secrets: Iterable[str]) -> bytes:
         return json.dumps({"comment": "capture too large, removed by paperwoob"}).encode()
     try:
         har = json.loads(data.decode("utf-8", errors="replace"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return json.dumps({"comment": "unreadable capture, removed by paperwoob"}).encode()
     entries = har.get("log", {}).get("entries", []) if isinstance(har, dict) else []
     cleaned_entries = []
@@ -362,6 +383,8 @@ class DiagnosticStore:
 WOOB_TRACKER: Final = "https://gitlab.com/woob/woob/-/issues"
 _FILE_LINE: Final = re.compile(r'^(\s*File ")([^"]*)(".*)$')
 _EXCEPTION_LINE: Final = re.compile(r"^([A-Za-z_][\w.]*)(?::.*)?$")
+_MARKERS: Final = re.compile(r"^\s+[~^]+[\s~^]*$")
+_REPEATED: Final = re.compile(r"^\s*\[Previous line repeated \d+ more times?\]$")
 _KEPT_LINES: Final = (
     "Traceback (most recent call last):",
     "During handling of the above exception, another exception occurred:",
@@ -382,24 +405,39 @@ def _short_path(path: str) -> str:
 def bug_report_trace(lines: Iterable[str]) -> list[str]:
     """A traceback stripped of everything that may carry personal data.
 
-    Kept: frame locations, the module's source lines (public code) and the
-    exception *types*. Dropped: exception messages, which may quote pages,
-    names or identifiers.
+    Kept: the headers of each traceback, frame locations, the one source line
+    of each frame (public module code) with its ``^^^`` markers, and the
+    exception *types*. Dropped: exception messages, their continuation lines
+    and notes, which may quote pages, names or identifiers.
     """
     kept: list[str] = []
+    state = "outside"
     for raw in lines:
         line = raw.rstrip()
         if not line:
             continue
+        if line in _KEPT_LINES:
+            kept.append(line)
+            state = "trace"
+            continue
         frame = _FILE_LINE.match(line)
+        if state == "message" or (state == "outside" and not frame):
+            # A truncated traceback may start with a frame, never with text.
+            continue
         if frame:
             kept.append(f"{frame.group(1)}{_short_path(frame.group(2))}{frame.group(3)}")
-        elif line.startswith(" ") or line in _KEPT_LINES:
+            state = "frame"
+        elif state == "frame" and line.startswith("    "):
             kept.append(line)
-        else:
-            exception = _EXCEPTION_LINE.match(line)
-            if exception:
-                kept.append(exception.group(1))
+            state = "source"
+        elif state == "source" and _MARKERS.match(line):
+            kept.append(line)
+        elif _REPEATED.match(line):
+            kept.append(line.strip())
+        elif not line.startswith(" ") and (exception := _EXCEPTION_LINE.match(line)):
+            kept.append(exception.group(1))
+            state = "message"
+        # Anything else (indented text after a source line, message lines) is dropped.
     return kept[-_MAX_TRACE_LINES:]
 
 

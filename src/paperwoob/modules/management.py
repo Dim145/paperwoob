@@ -47,7 +47,6 @@ from paperwoob.modules.gpg import GpgvVerifier, SignatureError
 from paperwoob.modules.installer import (
     InstallResult,
     ModuleInstallError,
-    archive_path,
     deploy,
     install_module,
     log_event,
@@ -211,15 +210,13 @@ def rollback_module(
     verifier: SignatureVerifier | None = None,
 ) -> InstallResult:
     """Go back to the previous version (WM-24) and freeze the module."""
-    paths = WoobPaths.under(settings.data_dir)
 
     def apply(module: Module, _manifest: dict[str, str]) -> dict[str, object]:
-        current = module.installed_version
-        module.installed_version, module.previous_version = module.previous_version, current
-        previous_archive = archive_path(paths, name, current) if current else None
-        module.previous_version_archive = (
-            str(previous_archive) if previous_archive and previous_archive.is_file() else None
-        )
+        # No "previous version" any more: rolling back again would bring the
+        # faulty version back. Unfreezing and updating installs the newest one.
+        module.installed_version = module.previous_version
+        module.previous_version = None
+        module.previous_version_archive = None
         module.update_policy = ModuleUpdatePolicy.FROZEN
         return {"policy": FROZEN}
 
@@ -392,7 +389,14 @@ def update_modules(
             results = install_module(
                 session, settings, module.name, actor=actor, client=client, verifier=checker
             )
-        except (ModuleInstallError, RepositoryError, SignatureError) as exc:
+        except (
+            ModuleInstallError,
+            RepositoryError,
+            SignatureError,
+            ModulesBusyError,
+            ModuleTamperedError,
+        ) as exc:
+            # One module that cannot be updated now does not stop the others.
             report.errors.append(f"{module.name}: {exc}")
             continue
         report.updated.extend(results)
