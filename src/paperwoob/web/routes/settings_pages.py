@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import delete, select
 from starlette.responses import Response
 
-from paperwoob import settings_store
+from paperwoob import notifications, settings_store
 from paperwoob.classification import CUSTOM_FIELD_SOURCES, WOOB_DOCUMENT_TYPES
 from paperwoob.cron import validate_cron
 from paperwoob.db.models import CustomFieldMapping, TypeMapping
@@ -28,6 +28,9 @@ MESSAGES: Final = {
     "paperless_ok": N_("Connected to Paperless: the token can be used."),
     "language": N_("Language changed."),
     "schedule": N_("Schedule saved."),
+    "notify_urls": N_("Notification addresses saved."),
+    "notify_removed": N_("Notification addresses removed."),
+    "notify_events": N_("Notification events saved."),
 }
 _TAG_MAX: Final = 128
 
@@ -39,6 +42,8 @@ def _render(
     error: str = "",
     schedule_error: str = "",
     schedule_value: str | None = None,
+    notify_error: str = "",
+    notify_test: bool | None = None,
     status_code: int = 200,
 ) -> Response:
     lists = paperless_ui.load(ctx)
@@ -75,6 +80,18 @@ def _render(
         schedule_error=schedule_error,
         timezone=ctx.settings.timezone,
         jitter=ctx.settings.schedule_jitter,
+        notify={
+            "locked": notifications.urls_locked(ctx.settings),
+            "count": len(ctx.settings.apprise_urls)
+            if notifications.urls_locked(ctx.settings)
+            else notifications.stored_url_count(ctx.db, ctx.vault),
+            "events": {e.value for e in notifications.enabled_events(ctx.db)},
+            "labels": {e.value: label for e, label in notifications.EVENT_LABELS.items()},
+            "threshold": notifications.failure_threshold(ctx.db),
+            "base_url": ctx.settings.base_url,
+            "error": notify_error,
+            "test": notify_test,
+        },
         messages=MESSAGES,
     )
 
@@ -176,6 +193,64 @@ def save_schedule(ctx: CtxDep) -> Response:
     if ctx.services.scheduler is not None:
         ctx.services.scheduler.reconcile()
     return ctx.redirect("/settings?msg=schedule#schedule")
+
+
+@router.post("/settings/notifications/urls")
+def save_notification_urls(ctx: CtxDep) -> Response:
+    """EF-70; ES-24: the addresses hold tokens, changing them needs a re-authentication."""
+    require_reauth(ctx, "/settings")
+    if notifications.urls_locked(ctx.settings):
+        return ctx.redirect("/settings#notifications")
+    try:
+        notifications.save_urls(ctx.db, ctx.vault, ctx.form.get("urls")[:20000], actor=ctx.actor)
+    except notifications.NotificationError as exc:
+        ctx.db.rollback()
+        return _render(ctx, notify_error=ctx.t.gettext(str(exc)), status_code=400)
+    ctx.db.commit()
+    return ctx.redirect("/settings?msg=notify_urls#notifications")
+
+
+@router.post("/settings/notifications/urls/remove")
+def remove_notification_urls(ctx: CtxDep) -> Response:
+    require_reauth(ctx, "/settings")
+    if not notifications.urls_locked(ctx.settings):
+        notifications.clear_urls(ctx.db, ctx.vault, actor=ctx.actor)
+        ctx.db.commit()
+    return ctx.redirect("/settings?msg=notify_removed#notifications")
+
+
+@router.post("/settings/notifications/events")
+def save_notification_events(ctx: CtxDep) -> Response:
+    """EF-71: each event enabled separately."""
+    require_user(ctx)
+    chosen = set(ctx.form.getlist("event"))
+    events = [event for event in notifications.Event if event.value in chosen]
+    threshold = ctx.form.get("threshold").strip()
+    notifications.save_events(
+        ctx.db,
+        events,
+        int(threshold)
+        if threshold.isdigit() and len(threshold) < 4
+        else notifications.DEFAULT_THRESHOLD,
+        actor=ctx.actor,
+    )
+    ctx.db.commit()
+    return ctx.redirect("/settings?msg=notify_events#notifications")
+
+
+@router.post("/settings/notifications/test")
+def test_notification(ctx: CtxDep) -> Response:
+    """Sends to the configured addresses only, a few times per hour at most."""
+    require_user(ctx)
+    key = ("notification-test", "all")
+    if ctx.services.limiter.retry_after(key) > 0:
+        return _render(
+            ctx,
+            notify_error=ctx.t.gettext("Too many tests: wait a little before trying again."),
+            status_code=429,
+        )
+    ctx.services.limiter.failure(key)
+    return _render(ctx, notify_test=notifications.send_test(ctx.db, ctx.settings, ctx.vault))
 
 
 @router.post("/settings/language")

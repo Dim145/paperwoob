@@ -22,6 +22,7 @@ classifiers = [
 # Every runtime dependency must be justified in the commit that adds it.
 dependencies = [
     "alembic>=1.16",      # schema migrations (spec 3.2)
+    "apprise>=1.9",       # notifications to ntfy, Gotify, e-mail... (spec 3.2, EF-70)
     "apscheduler>=3.11,<4", # cron triggers of the global and per-account schedules (spec 3.2)
     "argon2-cffi>=25.1",
     "cryptography>=46",   # AES-256-GCM + HKDF for the vault (spec 3.2, ES-01, ES-07)
@@ -126,7 +127,11 @@ disallow_untyped_defs = true
 pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # Apprise probes imghdr (removed in Python 3.13, where it installs a shim).
+    "ignore:'imghdr' is deprecated:DeprecationWarning",
+]
 
 # --------------------------------------------------------------------------- bandit
 [tool.bandit]

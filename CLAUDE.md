@@ -84,7 +84,7 @@ design tokens).
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), reviewed |
-| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | in progress (step 1 done 2026-11-30) |
+| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | in progress (steps 1–2 done 2026-11-30) |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
 ## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
@@ -329,9 +329,10 @@ J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
    integrity (WM-26), module updates by policy and relaunch (WM-23, WM-25),
    Paperless rights (ES-31), retention purge (ES-43). `paperwoob.cron`,
    `paperwoob.scheduler`, `paperwoob.maintenance`.
-2. Notifications (Apprise): URLs from the environment or the settings
-   (encrypted), events toggled one by one, test button, no personal data,
-   links from `PAPERWOOB_BASE_URL` (EF-70..72, ES-42).
+2. **Done (2026-11-30).** Notifications (Apprise): URLs from the
+   environment or the settings (encrypted), events toggled one by one, test
+   button, no personal data, links from `PAPERWOOB_BASE_URL` (EF-70..72,
+   ES-42). `paperwoob.notifications`.
 3. Interactive login (Figma 6:97): "Log in" button, questions with fields or
    app validation, expiry after 10 minutes, answers never stored
    (EF-50..54).
@@ -359,6 +360,29 @@ J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
   updates following the policies then relaunch, Paperless rights, purge of
   run logs, audit entries and expired questions. Each task is independent.
 - ES-24: unfreezing a module needs a re-authentication.
+- Section 10 backoff: after 3 failures in a row, a scheduled run waits
+  1 h, 2 h, 4 h... (7 days at most) after the last attempt; manual and API
+  runs are not delayed.
+- Notifications are detected, not pushed: every minute and after each run,
+  `notifications.detect` compares accounts (status, failures over the
+  threshold), alerts (`alert.woob_modules`, `alert.woob_keyring`), modules
+  waiting for approval (`notify` policy) and finished runs with the state
+  stored in `notifications.state` (not audited). Runs from the CLI are
+  covered too; a problem is notified once (a run in progress keeps the
+  previous state); the first check only records. Events of one check make
+  one notification, in the interface language.
+- Notification texts: account name, event, counts, module names, link;
+  never `status_message` (website text). Default events: all but the import
+  summary; failure threshold 3 (2..50).
+- Notification addresses: re-authentication to save or remove (they hold
+  tokens), never shown again; refused when a query parameter names a file
+  or template (`template`, `keyfile`, `pgpkey`, `attach`, or a value
+  starting with `/`, `~`, `\`, `file:`): some Apprise services read local
+  files named in the URL. Apprise is used without plugin paths, with
+  memory-only storage, secure logging and a 30 s service timeout. Its
+  requests honour `HTTPS_PROXY` like the rest.
+- The test button sends to the saved addresses only, 5 tests then a
+  progressive lockout (shared limiter).
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

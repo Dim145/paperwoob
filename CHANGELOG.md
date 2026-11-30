@@ -19,6 +19,23 @@ uses [Semantic Versioning](https://semver.org/).
   logs and audit entries past their retention (ES-43).
 - New runtime dependency: APScheduler 3 (spec 3.2).
 - Unfreezing a module now asks for the password again (ES-24).
+- Scheduled runs of an account failing again and again (website unavailable)
+  wait longer and longer after the third failure: 1 h, 2 h, 4 h... up to
+  7 days after the last attempt (section 10).
+- Notifications through Apprise (EF-70 to EF-72): addresses from
+  `PAPERWOOB_APPRISE_URLS` or the settings (stored encrypted, never shown
+  again, re-authentication to change), each event enabled separately (login
+  required, credentials refused or action needed, N failures in a row,
+  module failing or altered, repository keyring refused, module updates
+  waiting for approval, documents imported), a test button, in the interface
+  language. Events are detected from the database every minute and after
+  each run, and notified once; several events make one notification. No
+  personal data: account name, event, counts and a link built from
+  `PAPERWOOB_BASE_URL` (ES-42). Addresses that would make Apprise read a
+  file or a template are refused.
+- New runtime dependency: Apprise (spec 3.2), with markdown, PyYAML,
+  requests-oauthlib and oauthlib (about 16 MB, mostly Apprise's service
+  plugins).
 
 ### Added — J4 (woob management)
 

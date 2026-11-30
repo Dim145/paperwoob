@@ -59,6 +59,8 @@ class SyncRunner:
         self._queued: set[str] = set()
         #: Diagnostic archives waiting for their single download (spec 4.7).
         self.diagnostics = DiagnosticStore()
+        #: Called after each run (the server checks for events to notify).
+        self.after_run: Callable[[], None] | None = None
 
     def _paperless_sink(self, stack: ExitStack) -> Sink:
         with Session(self.engine) as session:
@@ -138,6 +140,8 @@ class SyncRunner:
             asked.clear()
             with self._lock:
                 self._queued.discard(account_name)
+            if self.after_run is not None:
+                self.after_run()
 
     def wait_idle(self, timeout: float) -> bool:
         """Wait until no run is queued or running (tests, graceful shutdown)."""

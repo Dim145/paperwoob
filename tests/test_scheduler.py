@@ -18,7 +18,13 @@ from paperwoob.cron import _days_of_week, cron_trigger, validate_cron
 from paperwoob.db.models import Account, AuditLog, Run
 from paperwoob.enums import AccountStatus, RunMode, RunStatus, RunTrigger
 from paperwoob.maintenance import purge, run_maintenance
-from paperwoob.scheduler import SCHEDULE_SETTING, Scheduler, global_schedule, scheduled
+from paperwoob.scheduler import (
+    SCHEDULE_SETTING,
+    Scheduler,
+    backoff,
+    global_schedule,
+    scheduled,
+)
 from paperwoob.vault import Vault
 
 MONDAY_NOON = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)  # a Monday
@@ -151,3 +157,69 @@ def test_daily_maintenance_runs_offline_when_updates_are_off(
     assert report.failures == []
     assert report.integrity is not None and report.integrity.ok
     assert report.updates is not None and report.updates.skipped
+
+
+def test_failing_accounts_back_off(
+    engine: Engine, settings: Settings, scheduler: tuple[Scheduler, FakeRunner]
+) -> None:
+    sched, runner = scheduler
+    with Session(engine) as db:
+        account = AccountService(db, Vault(settings.secret_keys)).create(
+            "Flaky", "paperwoob_fake", {"login": "f"}
+        )
+        account.consecutive_failures = 2
+        account.last_run_at = datetime.now(UTC) - timedelta(minutes=5)
+        db.commit()
+        assert backoff(account) is None
+        account.consecutive_failures = 3
+        assert backoff(account) == account.last_run_at + timedelta(hours=1)
+        account.consecutive_failures = 5
+        assert backoff(account) == account.last_run_at + timedelta(hours=4)
+        account.consecutive_failures = 40
+        assert backoff(account) == account.last_run_at + timedelta(days=7)
+        db.commit()
+        account_id = account.id
+    sched.fire(account_id)
+    assert runner.submitted == []  # postponed (section 10)
+    with Session(engine) as db:
+        stored = db.get(Account, account_id)
+        assert stored is not None
+        stored.last_run_at = datetime.now(UTC) - timedelta(days=8)
+        db.commit()
+    sched.fire(account_id)
+    assert runner.submitted == [("Flaky", RunTrigger.SCHEDULE)]
+
+
+def test_tick_looks_for_events(engine: Engine, settings: Settings) -> None:
+    checks: list[str] = []
+
+    class Probe:
+        def check(self) -> None:
+            checks.append("check")
+
+    sched = Scheduler(
+        settings,
+        engine,
+        Vault(settings.secret_keys),
+        FakeRunner(),  # type: ignore[arg-type]
+        maintenance=False,
+        notifier=Probe(),  # type: ignore[arg-type]
+    )
+    sched.tick()
+    assert checks == ["check"]
+
+
+def test_runner_reports_each_finished_run(engine: Engine, settings: Settings) -> None:
+    from paperwoob.sync.runner import NotConfigured, SyncRunner
+
+    def no_paperless(_stack: object) -> Any:
+        raise NotConfigured("Paperless is not configured")
+
+    runner = SyncRunner(settings, engine, Vault(settings.secret_keys), sink_factory=no_paperless)
+    done = threading.Event()
+    runner.after_run = done.set
+    try:
+        assert runner.submit("missing") is not None
+        assert done.wait(5)
+    finally:
+        runner.shutdown()

@@ -105,13 +105,20 @@ def create_app(
         if services.runner is None:
             services.runner = SyncRunner(settings, engine, vault)
         if schedule:
+            from paperwoob.notifications import Notifier  # noqa: PLC0415
             from paperwoob.scheduler import Scheduler  # noqa: PLC0415
 
-            services.scheduler = Scheduler(settings, engine, vault, services.runner)
+            services.notifier = Notifier(settings, engine, vault)
+            services.runner.after_run = services.notifier.check
+            services.scheduler = Scheduler(
+                settings, engine, vault, services.runner, notifier=services.notifier
+            )
             services.scheduler.start()
         yield
         if services.scheduler is not None:
             services.scheduler.shutdown()
+        if services.notifier is not None:
+            services.notifier.shutdown()
         services.runner.shutdown()
         # CT-10: on SIGTERM, stop the workers before the process exits.
         stopped = worker_registry.terminate_all()

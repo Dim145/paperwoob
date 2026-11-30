@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime
-from typing import Final
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Final
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -32,6 +32,9 @@ from paperwoob.enums import AccountStatus, RunTrigger
 from paperwoob.sync.runner import SyncRunner
 from paperwoob.vault import Vault
 
+if TYPE_CHECKING:
+    from paperwoob.notifications import Notifier
+
 logger = logging.getLogger(__name__)
 
 #: Global schedule chosen in the interface when the environment does not set it.
@@ -39,6 +42,8 @@ SCHEDULE_SETTING: Final = "schedule.global"
 #: Daily maintenance, at night, spread by the same jitter as the accounts.
 MAINTENANCE_CRON: Final = "20 3 * * *"
 RECONCILE_SECONDS: Final = 60
+BACKOFF_AFTER: Final = 3
+MAX_BACKOFF: Final = timedelta(days=7)
 #: Statuses that wait for a human: a scheduled run would only fail again, or
 #: lock the account on the website (wrong credentials).
 _WAITING: Final = frozenset(
@@ -64,6 +69,17 @@ def global_schedule(session: Session, settings: Settings) -> str:
         return settings.schedule
 
 
+def backoff(account: Account) -> datetime | None:
+    """Section 10: after repeated failures (site unavailable...), scheduled
+    runs wait longer and longer after the last attempt (1 h, 2 h, 4 h...,
+    7 days at most). None: no waiting."""
+    failures = account.consecutive_failures
+    if failures < BACKOFF_AFTER or account.last_run_at is None:
+        return None
+    delay = timedelta(hours=2 ** min(failures - BACKOFF_AFTER, 8))
+    return account.last_run_at + min(delay, MAX_BACKOFF)
+
+
 def scheduled(account: Account) -> bool:
     """Accounts that scheduled runs may start on their own."""
     asks = any(mode == SECRET_MODE_ASK for mode in (account.secret_modes or {}).values())
@@ -79,7 +95,9 @@ class Scheduler:
         runner: SyncRunner,
         *,
         maintenance: bool = True,
+        notifier: Notifier | None = None,
     ) -> None:
+        self.notifier = notifier
         self.settings = settings
         self.engine = engine
         self.vault = vault
@@ -101,7 +119,7 @@ class Scheduler:
         self._scheduler.start()
         self.reconcile()
         self._scheduler.add_job(
-            self.reconcile, IntervalTrigger(seconds=RECONCILE_SECONDS), id="reconcile"
+            self.tick, IntervalTrigger(seconds=RECONCILE_SECONDS), id="reconcile"
         )
         if self._maintenance:
             self._scheduler.add_job(
@@ -131,6 +149,11 @@ class Scheduler:
                 logger.warning("account %s: invalid schedule, global one used", account.id)
                 result[account.id] = default
         return result
+
+    def tick(self) -> None:
+        self.reconcile()
+        if self.notifier is not None:
+            self.notifier.check()
 
     def reconcile(self) -> None:
         """Make the account jobs match the database."""
@@ -170,6 +193,10 @@ class Scheduler:
             if account is None or not scheduled(account):
                 return
             name = account.name
+            retry_at = backoff(account)
+        if retry_at is not None and retry_at > datetime.now(UTC):
+            logger.info("scheduled run of account %s postponed after repeated failures", account_id)
+            return
         if self.runner.submit(name, trigger=RunTrigger.SCHEDULE) is None:
             logger.info("scheduled run of account %s skipped: already queued", account_id)
         with self._lock, Session(self.engine) as session:

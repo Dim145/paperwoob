@@ -18,7 +18,7 @@ from conftest import FAKE_MODULES, TotpClock
 from fake_paperless import BASE, TOKEN, FakePaperless
 from paperwoob.accounts import AccountService
 from paperwoob.config import Settings, load_settings
-from paperwoob.db.models import Account, AuditLog, Document, Module, Run
+from paperwoob.db.models import Account, AuditLog, Document, Module, Run, WebSession
 from paperwoob.enums import AccountStatus, DocumentStatus, ModuleStatus
 from paperwoob.module_paths import installed_modules_dir
 from paperwoob.modules.integrity import integrity_manifest
@@ -658,3 +658,58 @@ def test_global_and_account_schedules(
     with Session(web_engine) as db:
         account = db.get(Account, account_id)
         assert account is not None and account.schedule is None
+
+
+# ---------------------------------------------------------- notifications (EF-70, EF-71)
+
+
+def test_notification_settings(
+    ui: Browser, web_engine: Engine, web_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from paperwoob import notifications
+
+    url = "gotifys://gotify.example.org/AbCdEf0123456789xyz"
+    page = ui.get("/settings").text
+    assert "No address yet." in page and "Send a test" not in page
+    bad = ui.post("/settings/notifications/urls", {"urls": "json://h/?template=/data/x"})
+    assert bad.status_code == 400 and "are refused" in bad.text
+    ui.get("/settings")
+    saved = ui.post("/settings/notifications/urls", {"urls": url})
+    assert saved.headers["location"] == "/settings?msg=notify_urls#notifications"
+    page = ui.get("/settings").text
+    assert "1 address saved, never shown again." in page
+    assert "AbCdEf0123456789xyz" not in page  # never sent back to the browser
+
+    ui.post(
+        "/settings/notifications/events",
+        {"event": ["login_required", "import_summary", "bogus"], "threshold": "5"},
+    )
+    with Session(web_engine) as db:
+        assert notifications.enabled_events(db) == {
+            notifications.Event.LOGIN_REQUIRED,
+            notifications.Event.IMPORT_SUMMARY,
+        }
+        assert notifications.failure_threshold(db) == 5
+
+    sent: list[str] = []
+
+    def deliver(urls: list[str], title: str, body: str, warning: bool = True) -> bool:
+        sent.append(title)
+        return True
+
+    monkeypatch.setattr(notifications, "deliver", deliver)
+    ui.get("/settings")
+    result = ui.post("/settings/notifications/test", {})
+    assert "Test notification sent." in result.text and sent == ["paperwoob test notification"]
+    for _ in range(6):
+        ui.get("/settings")
+        last = ui.post("/settings/notifications/test", {})
+    assert last.status_code == 429  # ES-23
+
+    with Session(web_engine) as db:
+        for row in db.scalars(select(WebSession)):
+            row.reauth_at = None
+        db.commit()
+    ui.get("/settings")
+    removal = ui.post("/settings/notifications/urls/remove", {})
+    assert removal.headers["location"].startswith("/reauth")  # ES-24

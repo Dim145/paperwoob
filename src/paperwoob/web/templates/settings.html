@@ -107,9 +107,49 @@
       </div></div>
     </section>
 
-    <section class="section" aria-labelledby="notifications-title">
+    <section class="section" id="notifications" aria-labelledby="notifications-title">
       <h2 class="t-section" id="notifications-title">{{ _("Notifications") }}</h2>
-      <div class="card card-empty"><p>{{ _("Notifications (ntfy, Gotify, e-mail...) arrive in a later version.") }}</p></div>
+      <div class="card"><div class="card-body stack">
+        {% if notify.error %}<div class="alert alert-error" role="alert"><p>{{ notify.error }}</p></div>{% endif %}
+        {% if notify.test is not none %}
+        {% if notify.test %}<div class="alert alert-success" role="status"><p>{{ _("Test notification sent.") }}</p></div>
+        {% else %}<div class="alert alert-error" role="alert"><p>{{ _("The test notification could not be delivered. Check the addresses; the service logs give the reason.") }}</p></div>{% endif %}
+        {% endif %}
+        {% if notify.locked %}
+        <p class="t-small">{{ ngettext("{count} address set by PAPERWOOB_APPRISE_URLS.", "{count} addresses set by PAPERWOOB_APPRISE_URLS.", notify.count) }}</p>
+        {% else %}
+        <form class="form" method="post" action="/settings/notifications/urls">
+          {{ m.csrf() }}
+          <div class="field">
+            <label for="n-urls">{{ _("Apprise addresses") }}</label>
+            <textarea id="n-urls" class="mono" name="urls" rows="3" maxlength="20000" autocomplete="off" spellcheck="false" placeholder="ntfys://ntfy.example.org/paperwoob" aria-describedby="n-urls-help"></textarea>
+            <p class="field-help" id="n-urls-help">{% if notify.count %}{{ ngettext("{count} address saved, never shown again.", "{count} addresses saved, never shown again.", notify.count) }} {{ _("Entering addresses replaces them.") }}{% else %}{{ _("No address yet.") }}{% endif %} {{ _("One Apprise address per line: ntfy, Gotify, e-mail, Telegram... They are stored encrypted. Saving asks for your password again.") }}</p>
+          </div>
+          <div class="actions">
+            <button class="btn btn-secondary" type="submit">{{ _("Save the addresses") }}</button>
+            {% if notify.count %}<button class="btn btn-quiet" type="submit" formaction="/settings/notifications/urls/remove">{{ _("Remove them") }}</button>{% endif %}
+          </div>
+        </form>
+        {% endif %}
+        <form class="form" method="post" action="/settings/notifications/events">
+          {{ m.csrf() }}
+          <fieldset>
+            <legend>{{ _("Events to notify") }}</legend>
+            {% for event, label in notify.labels.items() %}
+            <label class="choice">
+              <input type="checkbox" name="event" value="{{ event }}"{% if event in notify.events %} checked{% endif %}>
+              <span class="choice-text"><span>{{ _(label) }}</span></span>
+            </label>
+            {% endfor %}
+          </fieldset>
+          {{ m.field_text("threshold", _("Failures in a row before notifying"), value=notify.threshold, type="number", attrs={"min": "2", "max": "50"}) }}
+          <p class="t-small t-muted">{{ _("Notifications only give the account name, the event, counts and a link: never the content of the documents or the messages of the websites.") }}{% if not notify.base_url %} {{ _("Set PAPERWOOB_BASE_URL to add a link to the page concerned.") }}{% endif %}</p>
+          <div class="actions">
+            <button class="btn btn-secondary" type="submit">{{ _("Save the events") }}</button>
+            {% if notify.count %}<button class="btn btn-quiet" type="submit" formaction="/settings/notifications/test">{{ _("Send a test") }}</button>{% endif %}
+          </div>
+        </form>
+      </div></div>
     </section>
   </div>
 </div>

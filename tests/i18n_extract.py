@@ -72,7 +72,7 @@ def message_ids() -> set[str]:
     for path in TEMPLATES.rglob("*.html"):
         ids |= _template_ids(env, path)
     for path in SRC.rglob("*.py"):
-        if "web" in path.parts or path.name in {"configure.py"}:
+        if "web" in path.parts or path.name in {"configure.py", "notifications.py"}:
             ids |= _python_ids(path)
     return ids
 

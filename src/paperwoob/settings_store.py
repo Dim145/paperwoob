@@ -54,6 +54,16 @@ def set_value(
         audit.record(session, "settings.changed", actor=actor, target=key)
 
 
+def set_internal(session: Session, key: str, value: str) -> None:
+    """Bookkeeping value written by paperwoob itself (not audited)."""
+    row = session.get(Setting, key)
+    if row is None:
+        session.add(Setting(key=key, value=value))
+    else:
+        row.value = value
+        row.value_enc = None
+
+
 def get_secret(session: Session, vault: Vault, key: str) -> str | None:
     row = session.get(Setting, key)
     if row is None or row.value_enc is None:
