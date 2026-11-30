@@ -5,7 +5,7 @@ requirement (ES-62). It is reviewed before each minor release and its result is
 copied into the release notes. Status values: **done**, **partial** (what is
 missing is stated), **planned** (milestone).
 
-Last review: milestone J2, 2026-11-29.
+Last review: milestone J6, 2026-11-30 (before the first release).
 
 ## Secrets and encryption
 
@@ -65,7 +65,7 @@ Last review: milestone J2, 2026-11-29.
 | ES-50 | Only required outbound connections, no telemetry | done | Outbound connections: account websites (workers), woob repositories, Paperless, the configured notification services; no telemetry |
 | ES-51 | `HTTP(S)_PROXY`/`NO_PROXY` honoured | done | Passed to workers (woob reads them) and their ports added to the Landlock allow-list |
 | ES-52 | TLS verification never disabled | done | No code path disables it; woob's `_ssl_verify` option is refused; notification addresses whose Apprise service would not verify certificates (`verify=no`) are refused, `PAPERWOOB_APPRISE_URLS` included (checked at start-up) |
-| ES-53 | Unprivileged port; HTTPS + TOTP behind a reverse proxy | done | Port ≥ 1024 enforced; in local mode, TOTP is mandatory as soon as `PAPERWOOB_TRUSTED_PROXIES` is set (an explicit `PAPERWOOB_REQUIRE_TOTP=false` is refused); HTTPS through the proxy documented in `docs/hardening.md` |
+| ES-53 | Unprivileged port; HTTPS + TOTP behind a reverse proxy | done | Port ≥ 1024 enforced; in local mode, TOTP is mandatory as soon as `PAPERWOOB_TRUSTED_PROXIES` is set (an explicit `PAPERWOOB_REQUIRE_TOTP=false` is refused): until it is enabled, every page leads to the enrolment, existing sessions included (tests for a fresh setup and an upgrade); HTTPS and a single trusted proxy address documented in `docs/hardening.md` |
 
 ## Tests of spec 12.1
 
@@ -79,11 +79,14 @@ Last review: milestone J2, 2026-11-29.
 
 | Id | Requirement | Status | Evidence / notes |
 |---|---|---|---|
-| PK-01 | Multi-arch image on ghcr.io per version tag; immutable `X.Y.Z`, moving `X.Y` and `latest` | done | `.github/workflows/release.yml` (amd64 + arm64, existing version refused) |
+| PK-01 | Multi-arch image on ghcr.io per version tag; immutable `X.Y.Z`, moving `X.Y` and `latest` | done | `.github/workflows/release.yml`: amd64 + arm64 pushed by digest, scanned, checked, signed and attested, then tagged; an existing version is refused |
+| PK-02 | Locked dependencies with hashes, minimal set, module dependencies in the image | done | `uv.lock` (hashes, 7-day cooldown), each runtime dependency justified in `pyproject.toml` and its commit; `python-jose` replaced by a minimal verification-free reader for `bouygues`; tested modules in `docs/modules.md` |
 | PK-03 | Checks on every pull request | done | `ci.yml`: ruff, mypy, pytest (3.12, 3.13), browser tests, bandit, pip-audit, gitleaks, hadolint, image build + Trivy (fixable HIGH/CRITICAL fail) on amd64 and arm64, no shell/setuid, hardened run, e2e with Paperless-ngx, ZAP; `codeql.yml` |
-| PK-04 | SBOM attested, provenance, cosign keyless, GitHub release with changelog and size | done | `release.yml`: BuildKit SBOM and provenance, `actions/attest-build-provenance`, `actions/attest-sbom`, `cosign sign`, `gh release create`; `docs/verify.md` |
-| PK-05 | Actions pinned by SHA, minimal permissions, nothing for forks, publication on protected tags | done | Every action pinned by full SHA (checked against the GitHub API); workflows default to no permission; secrets only in `release.yml` (tags only); tag ruleset and `release` environment to create with the repository |
+| PK-04 | SBOM attested, provenance, cosign keyless, GitHub release with changelog and size | done | `release.yml`: BuildKit SBOM and provenance, GitHub provenance and SBOM attestations (`actions/attest`), `cosign sign`, then the same verifications as `docs/verify.md`, `gh release create`; `docs/verify.md` |
+| PK-05 | Actions pinned by SHA, minimal permissions, nothing for forks, publication on protected tags | done | Every action pinned by full SHA (checked against the GitHub API), build tools (binfmt, BuildKit, SBOM scanner) by digest; `release.yml` and `weekly.yml` default to no permission, `ci.yml` and `codeql.yml` to `contents: read`; no `pull_request_target`, fork pull requests get no secret; only `GITHUB_TOKEN` is used; publication only from `v*` tags (tag ruleset and `release` environment to create with the repository) |
 | PK-06 | Weekly updates and rebuilds | done | Renovate (dependencies, actions, base image digests, woob; 7-day cooldown); `weekly.yml` rescans the latest release and opens an issue asking for a patch release |
+| PK-07 | Repository hygiene | done | README, CONTRIBUTING, SECURITY, CHANGELOG, LICENSE, threat model, hardening guide, reference Compose file, NAS guides, issue templates without personal data; branch protection and signed tags to set with the repository |
+| PK-08 | Licence | done | MIT; woob (LGPL-3.0-or-later) and its modules downloaded at run time, stated in the README |
 
 ## Security process
 

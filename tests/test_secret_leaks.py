@@ -10,6 +10,7 @@ except the API token on the single page that shows it once (ES-04).
 
 from __future__ import annotations
 
+import base64
 import io
 import logging
 import re
@@ -82,6 +83,8 @@ class Responses:
     def __init__(self) -> None:
         self.bodies: list[str] = []
         self.allowed: dict[int, str] = {}
+        #: Responses that show several secrets once on purpose.
+        self.allowed_many: dict[int, set[str]] = {}
 
     def wrap(self, client: TestClient) -> None:
         original = client.request
@@ -184,6 +187,16 @@ def _notify(
     return sent
 
 
+def _enable_totp(ui: Browser, responses: Responses) -> tuple[str, list[str]]:
+    """TOTP enabled from the security page: its secret and recovery codes are
+    shown once (on these pages only)."""
+    first = len(responses.bodies)
+    secret, codes = ui.enable_totp("/security/totp")
+    for index in range(first, len(responses.bodies)):
+        responses.allowed_many[index] = {secret, *codes}
+    return secret, codes
+
+
 def _use_api(ui: Browser, runner: SyncRunner, responses: Responses, account_id: int) -> str:
     """An API token created, used to synchronise, then to follow the run."""
     ui.get("/security")
@@ -201,21 +214,32 @@ def _use_api(ui: Browser, runner: SyncRunner, responses: Responses, account_id: 
     return token[1]
 
 
+def _forms(secret: str) -> set[str]:
+    """The secret as it could be written: as is, URL-encoded, in base64."""
+    raw = secret.encode()
+    return {
+        secret,
+        quote(secret, safe=""),
+        base64.b64encode(raw).decode().rstrip("="),
+        base64.urlsafe_b64encode(raw).decode().rstrip("="),
+    }
+
+
 def _search(
     secrets_by_name: dict[str, str], places: dict[str, str], responses: Responses
 ) -> list[str]:
     found = []
     for name, secret in secrets_by_name.items():
-        encoded = quote(secret, safe="")
         for place, text in places.items():
-            if (
-                place.startswith("response ")
-                and responses.allowed.get(int(place.split()[1])) == secret
-            ):
-                continue
-            hits = _occurrences(secret, text)
-            if encoded != secret:
-                hits += text.count(encoded)
+            if place.startswith("response "):
+                index = int(place.split()[1])
+                if secret == responses.allowed.get(index) or secret in responses.allowed_many.get(
+                    index, set()
+                ):
+                    continue  # shown once, on purpose
+            hits = _occurrences(secret, text) + sum(
+                text.count(form) for form in _forms(secret) - {secret}
+            )
             if hits:
                 found.append(f"{name} in {place} ({hits})")
     return found
@@ -246,6 +270,8 @@ def test_no_secret_is_found_anywhere(
         account_a,
     )
     token = _use_api(ui, runner, responses, account_a)
+    totp_secret, recovery_codes = _enable_totp(ui, responses)
+    session_cookie = next(c.value for c in ui.client.cookies.jar if "session" in c.name)
     time.sleep(0.2)  # last log lines of the run threads
 
     clear_secrets = {
@@ -257,6 +283,8 @@ def test_no_secret_is_found_anywhere(
         "Paperless token": PAPERLESS_TOKEN,
         "administrator password": ui.password,  # type: ignore[attr-defined]
         "master key": base_env["PAPERWOOB_SECRET_KEY"],
+        "TOTP secret": totp_secret,
+        **{f"recovery code {i}": code for i, code in enumerate(recovery_codes)},
     }
     data_files = {
         str(path): path.read_bytes().decode("latin-1")
@@ -264,7 +292,10 @@ def test_no_secret_is_found_anywhere(
         if path.is_file()
     }
     assert any(name.endswith("paperwoob.db") for name in data_files)
-    assert worker_calls, "no worker was started"
+    workers = [c for c in worker_calls if "paperwoob.worker" in " ".join(c["args"])]
+    assert workers, "no worker was started"
+    # Workers get an explicit, minimal environment (never the inherited one).
+    assert all(c["env"] for c in workers)
     places: dict[str, str] = {
         **{f"file {name}": content for name, content in data_files.items()},
         "service log": service_log.getvalue(),
@@ -279,6 +310,9 @@ def test_no_secret_is_found_anywhere(
     assert _search({"x": "pw-" + login_a}, {"planted": f"a=pw-{login_a}"}, responses)
     assert len(responses.bodies) > 15 and "run #" in service_log.getvalue()
     found = _search(clear_secrets, places, responses)
+    # The session cookie only travels in HTTP headers: never stored nor logged.
+    stored = {name: text for name, text in places.items() if not name.startswith("response ")}
+    found += _search({"session cookie": session_cookie}, stored, responses)
     # Logins are not secrets for the interface, but are stored encrypted.
     for login in (login_a, login_b):
         found += [f"login in {f}" for f, content in data_files.items() if login in content]

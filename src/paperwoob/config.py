@@ -364,7 +364,8 @@ def _auth_settings(
     if auth_mode is AuthMode.LOCAL and trusted_proxies:
         # Decision 14.2, ES-53: an interface reached through a reverse proxy
         # is likely exposed beyond the LAN; its local login needs TOTP.
-        if r.raw("REQUIRE_TOTP") is not None and not require_totp:
+        raw = r.raw("REQUIRE_TOTP")
+        if raw is not None and raw.strip().lower() in _FALSE:
             r.problems.append(
                 f"{ENV_PREFIX}REQUIRE_TOTP cannot be false behind a reverse proxy "
                 f"({ENV_PREFIX}TRUSTED_PROXIES is set): two-factor authentication is mandatory"

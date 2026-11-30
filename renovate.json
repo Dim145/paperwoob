@@ -54,5 +54,19 @@
       "groupName": "github actions",
       "minimumReleaseAge": "7 days"
     }
+  ],
+  "customManagers": [
+    {
+      "description": "Images pinned by digest in scripts and workflow inputs, with their tag in a comment (PK-05)",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/zap-baseline\\.sh$/",
+        "/^\\.github/workflows/release\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?<depName>(?:ghcr\\.io|docker\\.io)/[a-z0-9._/-]+)@(?<currentDigest>sha256:[a-f0-9]{64})\"?\\s*#\\s*(?<currentValue>[A-Za-z0-9._-]+)"
+      ],
+      "datasourceTemplate": "docker"
+    }
   ]
 }

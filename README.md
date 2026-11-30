@@ -56,9 +56,10 @@ archive. Security is a first-class requirement:
 - Credentials and sessions are encrypted at rest (AES-256-GCM, per-purpose
   keys derived with HKDF) with a master key that never touches the data
   volume. Two-factor answers are never stored.
-- woob module code only runs in short-lived, confined worker processes that
-  never see the master key, the database nor other accounts (resource
-  limits, Landlock when the kernel allows it).
+- woob module code only runs in short-lived worker processes that never
+  receive the master key nor other accounts' secrets, with resource limits;
+  when the kernel offers Landlock, they cannot read the database nor reach
+  other services either.
 - The official woob repository keyring is pinned, every module is signature-
   and integrity-checked; third-party or unsigned repositories need an
   explicit environment variable.
@@ -159,8 +160,9 @@ The **Security** page shows the effective level.
 start from an empty data directory and enter the accounts again. Documents
 already in Paperless are untouched.
 
-**Can I expose paperwoob on the Internet?** Prefer a VPN. Behind a reverse
-proxy, use HTTPS and TOTP (mandatory then) or an authenticating proxy
+**Can I expose paperwoob on the Internet?** No: reach it through a VPN
+(WireGuard, Tailscale…) or an authenticating proxy. A reverse proxy alone
+must at least use HTTPS, and TOTP is then mandatory
 ([hardening guide](docs/hardening.md#behind-a-reverse-proxy)).
 
 ## Documentation

@@ -7,7 +7,7 @@ only — no form is processed nor posted — waits for the passive rules, writes
 NAME.json and NAME.html, and exits 1 on any alert of a rule not listed in
 RULES_TSV. With --session, every request carries the cookie given in the
 environment variable PW_SESSION_COOKIE (a throwaway administrator session of
-the scanned container; the plan lives in the script's private directory).
+the scanned container); the plan is never kept with the reports.
 """
 
 from __future__ import annotations

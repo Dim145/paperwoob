@@ -564,9 +564,42 @@ Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
    Release engineering: release workflow (multi-arch, SBOM, provenance,
    cosign keyless signature, GitHub release with image size), weekly
    rebuild and scan. `.github/workflows/release.yml`, `weekly.yml`.
-7. End-of-milestone review (tools, then manual), final threat-model and
-   checklist review, then publication with the maintainer (repository,
-   protected branch and tags, private vulnerability reporting, first tag).
+7. **Review done (2026-11-30)**, below. Left: publication with the
+   maintainer (repository, protected branch and tags, private
+   vulnerability reporting, version 1.0.0, first tag).
+
+## J6 end-of-milestone review (2026-11-30)
+
+- Tools: ruff, mypy, bandit, semgrep, gitleaks, actionlint, shellcheck,
+  pip-audit, Renovate config validator, trivy (no fixable HIGH/CRITICAL),
+  `check-image.sh`, `hardened-run.sh`, `e2e-paperless.sh`, ZAP baseline,
+  Linux test run: clean. The Linux run showed browser tests failing instead
+  of skipping where Playwright's driver cannot start: fixed.
+- Manual review (independent agent): 1 high, 2 medium, 10 low findings,
+  all fixed with tests or documentation:
+  - **high**: TOTP "mandatory" behind a reverse proxy was only a redirect
+    after login; `require_user` now sends every request but the enrolment
+    (and logout) to it while TOTP is off, setup and existing sessions
+    included (tests for a fresh setup and an upgrade);
+  - the egress-proxy example left a direct route to the Internet (every
+    network of paperwoob must be internal) and the reverse-proxy example
+    trusted a whole network (a single proxy address now, and only the
+    authenticating proxy in proxy mode);
+  - release: the image is pushed by digest, scanned on both platforms,
+    checked, signed, attested and verified like `docs/verify.md` before it
+    gets its version tags; the immutability check fails closed; build tools
+    pinned by digest and tracked by Renovate (regex manager), with the ZAP
+    image; `actions/attest` replaces the deprecated `attest-sbom`;
+  - ZAP: reports never include the plan (session cookie), sticky working
+    directory, each scan checked for state-changing requests on its own;
+  - secret-leak test: TOTP secret and recovery codes, session cookie,
+    base64 forms, workers' explicit environment; e2e: stderr searched too;
+  - browser tests: pre-bound socket, server stop checked, error listeners
+    on the phone test; worker isolation claims qualified (database only
+    unreadable with Landlock); Unraid key kept off the flash drive; icon
+    placeholder cached one hour; single config error for a bad
+    `REQUIRE_TOTP`; API docs (503 `unavailable`, any run readable);
+    checklist header and PK rows.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

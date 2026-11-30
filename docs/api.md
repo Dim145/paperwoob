@@ -88,9 +88,12 @@ Errors are JSON objects with an `error` field:
 | 409 | `account_disabled`, `secrets_required`, `already_running` | The account cannot be synchronised now. |
 | 429 | `rate_limited` | Too many requests; wait for the `Retry-After` header (seconds). |
 | 503 | `paperless_not_configured`, `paperless_suspended` | Paperless is not configured, or refused its token. |
+| 503 | `unavailable` | The service is starting or stopping. |
 
 ## Limits
 
+- A token can read the state of any run (they carry no personal data), not
+  only of the runs it started.
 - Refused tokens are counted per client address: after five, the address
   is blocked for 1 s, then 2 s, 4 s… up to 15 minutes.
 - Each token may start 10 synchronisations and read 120 times per minute.

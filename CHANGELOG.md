@@ -11,6 +11,8 @@ uses [Semantic Versioning](https://semver.org/).
 - TOTP is mandatory for the local login as soon as
   `PAPERWOOB_TRUSTED_PROXIES` is set (interface behind a reverse proxy,
   decision 14.2, ES-53); `PAPERWOOB_REQUIRE_TOTP=false` is then refused.
+  Whenever TOTP is mandatory, every page leads to its enrolment until it is
+  enabled, existing sessions included (before, only the login redirected).
 - API token use is audited: run reads once per token and per hour
   (`api.token_used`), synchronisations every time.
 - Responses carry `Cross-Origin-Embedder-Policy: require-corp`.

@@ -68,26 +68,38 @@ paperwoob.home.lan {
 
 ```yaml
 services:
+  caddy:
+    # ...
+    networks:
+      proxy:
+        ipv4_address: 172.30.0.2      # a fixed address for the proxy
   paperwoob:
-    # ... the reference service, without "ports:"
+    # ... the reference service, without "ports:" (only the proxy reaches it)
     environment:
       PAPERWOOB_BASE_URL: https://paperwoob.home.lan
       PAPERWOOB_ALLOWED_HOSTS: paperwoob.home.lan
-      PAPERWOOB_TRUSTED_PROXIES: 172.30.0.0/24   # the proxy network
+      PAPERWOOB_TRUSTED_PROXIES: 172.30.0.2/32   # the proxy only, not its network
     networks: [paperless, proxy]
+networks:
+  proxy:
+    ipam:
+      config: [{subnet: 172.30.0.0/24}]
 ```
 
 paperwoob then sees the client's address and HTTPS from the proxy's
 headers: cookies get the `Secure` flag and the `__Host-` prefix, and HSTS is
-sent. Give the proxy network a fixed subnet so that the trusted range stays
-exact.
+sent. Trust the proxy's own address, never a whole network: any container of
+a trusted range could forge the forwarded headers (the client address used
+by the rate limits and the audit log).
 
 With an authenticating proxy (Authelia, Authentik, oauth2-proxy…), set
 `PAPERWOOB_AUTH_MODE=proxy`: paperwoob reads the user from
 `PAPERWOOB_PROXY_USER_HEADER` (`Remote-User` by default), only from the
 trusted proxies, and leaves the password, the second factor and the
 re-authentication to the proxy. A request carrying the header from any other
-address is refused and audited.
+address is refused and audited. In this mode the trusted addresses must be
+**only** the authenticating proxy's, and paperwoob must not publish its
+port: whoever can send requests from a trusted address can name any user.
 
 ## Paperless user with minimal permissions (ES-31)
 
@@ -125,7 +137,8 @@ certificate verification can never be disabled.
 ## Worker isolation
 
 Every synchronisation runs woob module code in a separate, short-lived worker
-process that never sees the master key, the database or other accounts. When
+process that never receives the master key nor other accounts' secrets; with
+Landlock it cannot read the database either. When
 the kernel supports Landlock (Linux 5.13+, enabled in most distributions,
 allowed by Docker's default seccomp profile), the worker also confines itself:
 
@@ -147,12 +160,18 @@ route the traffic through an allow-list proxy and set `HTTP_PROXY`,
 the Landlock allow-list, and the woob repository and the notifications use
 them too. Paperless is always reached directly.
 
-Example with Squid, allowing only the woob repository and the websites of
-your accounts:
+This only restricts the workers if the proxy is their **only** way out:
+woob honours the proxy variables, but a hostile module could open its own
+connections, and Landlock allows ports 53, 80 and 443 to any destination.
+Every network paperwoob joins must therefore be internal (no route to the
+Internet), including the one it shares with Paperless.
+
+Example with Squid, allowing only the woob repository, the websites of your
+accounts and your notification service:
 
 ```
 # squid.conf
-acl allowed dstdomain .woob.tech .bouyguestelecom.fr .payfit.com
+acl allowed dstdomain .woob.tech .bouyguestelecom.fr .payfit.com ntfy.example.org
 acl SSL_ports port 443
 acl CONNECT method CONNECT
 http_access deny CONNECT !SSL_ports
@@ -169,15 +188,22 @@ services:
     networks: [egress, outside]
   paperwoob:
     environment:
+      PAPERWOOB_PAPERLESS_URL: http://webserver:8000
       HTTP_PROXY: http://egress:3128
       HTTPS_PROXY: http://egress:3128
       NO_PROXY: webserver,localhost
-    networks: [paperless, egress]   # no direct route to the Internet
+    networks: [to-paperless, egress]   # internal networks only
 networks:
   egress:
     internal: true
+  to-paperless:
+    internal: true     # join Paperless's webserver to it in its own Compose file
   outside: {}
 ```
+
+Publishing paperwoob's port needs a non-internal network: put a reverse
+proxy in front instead (see above), on its own internal network with
+paperwoob.
 
 A blocked domain makes the synchronisation fail as "website unavailable".
 Some modules call several domains (authentication, content delivery): the

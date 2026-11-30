@@ -47,17 +47,26 @@ playwright_api = pytest.importorskip("playwright.sync_api")
 PASSWORD = "Browser test " + os.urandom(6).hex() + " password"
 
 
+def _unavailable(reason: str) -> None:
+    if os.environ.get("PAPERWOOB_BROWSER_TESTS") == "required":
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
 @pytest.fixture(scope="module")
 def chromium() -> Iterator[Any]:
-    with playwright_api.sync_playwright() as playwright:
-        try:
-            browser = playwright.chromium.launch()
-        except playwright_api.Error as exc:
-            if os.environ.get("PAPERWOOB_BROWSER_TESTS") == "required":
-                raise
-            pytest.skip(f"Chromium is not installed ({exc.message.splitlines()[0]})")
-        yield browser
-        browser.close()
+    try:
+        playwright = playwright_api.sync_playwright().start()
+    except Exception as exc:  # noqa: BLE001 - the driver cannot run here
+        _unavailable(f"Playwright cannot start ({str(exc).splitlines()[0]})")
+    try:
+        browser = playwright.chromium.launch()
+    except playwright_api.Error as exc:
+        playwright.stop()
+        _unavailable(f"Chromium is not installed ({exc.message.splitlines()[0]})")
+    yield browser
+    browser.close()
+    playwright.stop()
 
 
 @dataclass
@@ -81,14 +90,15 @@ def live(
     paperless: FakePaperless,
     installed: Path,
 ) -> Iterator[Live]:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    # Bound here and handed over: no other process can take the port meanwhile.
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
     app = create_app(web_settings, web_engine, runner=runner)
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
     )
-    thread = threading.Thread(target=server.run, daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     deadline = time.monotonic() + 15
     while not server.started and time.monotonic() < deadline:
@@ -98,12 +108,22 @@ def live(
     app.state.services.interactions.cancel_all()
     server.should_exit = True
     thread.join(10)
+    sock.close()
+    assert not thread.is_alive(), "the server did not stop"
 
 
 @pytest.fixture
 def page(chromium: Any, live: Live) -> Iterator[Any]:
     context = chromium.new_context(base_url=live.url, locale="en-GB")
     page = context.new_page()
+    problems = _watch(page)
+    yield page
+    context.close()
+    assert not problems, problems
+
+
+def _watch(page: Any) -> list[str]:
+    """Console errors (CSP violations included), page errors, HTTP errors."""
     problems: list[str] = []
     page.on("console", lambda msg: problems.append(msg.text) if msg.type == "error" else None)
     page.on("pageerror", lambda error: problems.append(str(error)))
@@ -111,9 +131,7 @@ def page(chromium: Any, live: Live) -> Iterator[Any]:
         "response",
         lambda r: problems.append(f"{r.status} {r.url}") if r.status >= 400 else None,
     )
-    yield page
-    context.close()
-    assert not problems, problems
+    return problems
 
 
 def _set_up(page: Any, live: Live) -> None:
@@ -218,6 +236,7 @@ def test_phone_layout_and_dark_theme(chromium: Any, live: Live) -> None:
         has_touch=True,
     )
     page = context.new_page()
+    problems = _watch(page)
     _set_up(page, live)
     pages = ("/", "/accounts", "/accounts/new", "/history", "/runs", "/modules")
     for path in (*pages, "/settings", "/security", "/security/audit"):
@@ -230,6 +249,7 @@ def test_phone_layout_and_dark_theme(chromium: Any, live: Live) -> None:
     background = page.evaluate("getComputedStyle(document.body).backgroundColor")
     assert background != "rgb(242, 244, 241)"  # the light "paper" colour
     context.close()
+    assert not problems, problems
 
 
 @pytest.mark.skipif(
@@ -271,8 +291,6 @@ def test_screenshots_for_the_readme(
         "dashboard": "/",
         "account": f"/accounts/{phone_id}",
         "modules": "/modules",
-        "settings": "/settings",
-        "security": "/security",
     }
     for name, path in shots.items():
         page.goto(path)

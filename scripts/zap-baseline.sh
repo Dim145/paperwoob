@@ -32,9 +32,11 @@ key="$(docker run --rm --network none "$image" generate-key 2>/dev/null)"
 mkdir -m 700 "$work/data"
 docker run --rm --user 0 --entrypoint /opt/venv/bin/python -v "$work:/w" "$image" \
   -c "import os; os.chown('/w/data', 65532, 65532)"
-# ZAP runs as its own user: it must reach its working directory.
+# ZAP runs as its own user: it must reach its working directory (sticky, so
+# that no other user replaces its files). The plan of the authenticated scan
+# holds the session of this throwaway instance: never copied to the reports.
 chmod 711 "$work"
-mkdir -m 777 "$work/zap"
+mkdir -m 1777 "$work/zap"
 cp "$root/tests/zap/rules.tsv" "$work/zap/rules.tsv"
 docker network create "$net" >/dev/null
 
@@ -54,18 +56,24 @@ scan() {
   local name="$1" session="${2:-}"
   python3 "$root/scripts/zap_plan.py" "$name" "http://$host:8080/" "$root/tests/zap/rules.tsv" \
     ${session:+"$session"} >"$work/zap/$name.yaml"
+  local before
+  before="$(docker logs "$app" 2>&1 | wc -l)"
   set +e
   docker run --rm --network "$net" -v "$work/zap:/zap/wrk:rw" \
     "$zap_image" zap.sh -cmd -autorun "/zap/wrk/$name.yaml" | grep -iE "warn|error|fail" | grep -v "^20[0-9][0-9]-"
   local code=${PIPESTATUS[0]}
   set -e
   if [[ -n "${ZAP_REPORT_DIR:-}" ]]; then
-    mkdir -p "$ZAP_REPORT_DIR" && cp "$work/zap/$name".* "$ZAP_REPORT_DIR/" 2>/dev/null || true
-    docker logs "$app" >"$ZAP_REPORT_DIR/$name.app.log" 2>&1 || true
+    mkdir -p "$ZAP_REPORT_DIR"
+    cp "$work/zap/$name.json" "$work/zap/$name.html" "$ZAP_REPORT_DIR/" 2>/dev/null || true
   fi
   # 0: no alert left; 1 or 2: alerts of rules not listed in rules.tsv; other: ZAP error.
   [[ $code == 0 ]] || fail "ZAP $name scan: exit $code (see the report)"
-  echo "ok   ZAP $name scan: no alert"
+  # The scan itself changed nothing: no state-changing request during it.
+  if docker logs "$app" 2>&1 | tail -n "+$((before + 1))" | grep -E '"(POST|PUT|PATCH|DELETE) '; then
+    fail "the $name scan sent state-changing requests"
+  fi
+  echo "ok   ZAP $name scan: no alert, nothing changed"
 }
 
 scan public
@@ -75,12 +83,9 @@ token="$(docker logs "$app" 2>&1 | sed -n 's/.*single use): \([A-Z0-9-]*\).*/\1/
 PW_SESSION_COOKIE="$(python3 "$root/scripts/zap_session.py" "http://127.0.0.1:$port" "$host:8080" "$token")"
 export PW_SESSION_COOKIE
 scan authenticated --session
-# The scan must have run as the administrator, and must not have changed anything.
+# The scan must have run as the administrator.
 logs="$(docker logs "$app" 2>&1)"
 grep -q '"GET /security HTTP/1.1" 200' <<<"$logs" || fail "the authenticated scan was not authenticated"
-if grep -E '"(POST|PUT|DELETE|PATCH) ' <<<"$logs" | grep -v '"POST /setup'; then
-  fail "the scan sent state-changing requests"
-fi
 
 status=0
 echo "ZAP baseline: all scans passed"

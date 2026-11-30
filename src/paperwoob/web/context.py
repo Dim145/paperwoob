@@ -344,6 +344,10 @@ def page_context(request: Request) -> Iterator[Ctx]:
         yield ctx
 
 
+#: Reachable while a mandatory TOTP is not enabled yet.
+_TOTP_ENROLMENT_PATHS: Final = frozenset({"/security/totp", "/setup/totp", "/logout"})
+
+
 def setup_completed(ctx: Ctx) -> bool:
     return settings_store.get(ctx.db, SETUP_DONE_SETTING) == "1"
 
@@ -358,6 +362,15 @@ def require_user(ctx: Ctx) -> Ctx:
         if ctx.request.method != "GET":
             target = "/"
         raise Redirect("/login?next=" + quote(security.safe_next(target), safe="/"))
+    if (
+        ctx.settings.require_totp
+        and ctx.settings.auth_mode is AuthMode.LOCAL
+        and not ctx.user.totp_enabled
+        and ctx.request.url.path not in _TOTP_ENROLMENT_PATHS
+    ):
+        # ES-53: no page but the enrolment until TOTP is on (fresh setups,
+        # and installations moved behind a reverse proxy).
+        raise Redirect("/security/totp?required=1" if setup_completed(ctx) else "/setup/totp")
     return ctx
 
 

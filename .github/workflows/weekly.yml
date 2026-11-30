@@ -27,7 +27,7 @@ jobs:
         run: |
           tag="$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null || true)"
           echo "version=${tag#v}" >>"$GITHUB_OUTPUT"
-      - name: Vulnerability scan
+      - name: Vulnerability scan (amd64)
         if: steps.latest.outputs.version != ''
         id: scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -37,8 +37,20 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           format: table
+      - name: Vulnerability scan (arm64)
+        if: steps.latest.outputs.version != '' && !cancelled()
+        id: scan-arm64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          image-ref: ghcr.io/dim145/paperwoob:${{ steps.latest.outputs.version }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
       - name: Ask for a patch release
-        if: failure() && steps.scan.outcome == 'failure'
+        if: failure() && (steps.scan.outcome == 'failure' || steps.scan-arm64.outcome == 'failure')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -46,7 +58,7 @@ jobs:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="Security: fixable vulnerabilities in paperwoob $VERSION"
-          body="The weekly scan found fixable critical or high vulnerabilities in the published image ($RUN). Merge the pending base image and dependency updates, then publish a patch release."
+          body="The weekly scan of the published image failed ($RUN): fixable critical or high vulnerabilities, or a scan error (see the log). For vulnerabilities, merge the pending base image and dependency updates, then publish a patch release."
           existing="$(gh issue list --repo "$REPO" --state open --search "$title in:title" --json number --jq '.[0].number')"
           if [[ -n "$existing" ]]; then
             gh issue comment "$existing" --repo "$REPO" --body "$body"

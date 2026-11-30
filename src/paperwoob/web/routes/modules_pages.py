@@ -581,7 +581,7 @@ def module_icon(ctx: CtxDep, name: str) -> Response:
             if ctx.db.get(Module, name) is None:
                 raise HTTPException(status_code=404)
             # Installed but offered by no repository (local module): no icon.
-            return _icon_response(_NO_ICON)
+            return _icon_response(_NO_ICON, max_age=3600)
         try:
             with RepositoryClient(timeout=10.0) as client:
                 data = client.download(
@@ -594,16 +594,19 @@ def module_icon(ctx: CtxDep, name: str) -> Response:
         else:
             write_private(missing, b"")
     data = icon.read_bytes() if icon.is_file() else b""
-    # No icon: a transparent pixel rather than a broken image.
-    return _icon_response(data if valid_png(data) else _NO_ICON)
+    # No icon: a transparent pixel rather than a broken image, kept by the
+    # browser for an hour only (a download that failed is retried).
+    if valid_png(data):
+        return _icon_response(data, max_age=86400)
+    return _icon_response(_NO_ICON, max_age=3600)
 
 
-def _icon_response(data: bytes) -> Response:
+def _icon_response(data: bytes, *, max_age: int) -> Response:
     return Response(
         data,
         media_type="image/png",
         headers={
-            "Cache-Control": "private, max-age=86400",
+            "Cache-Control": f"private, max-age={max_age}",
             "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Content-Type-Options": "nosniff",
         },

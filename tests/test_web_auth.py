@@ -422,3 +422,47 @@ def test_proxy_identity_cannot_skip_the_installation_token(
     assert response.headers["location"] == "/setup"
     with Session(engine) as db:
         assert db.scalar(select(User)) is None
+
+
+# ---------------------------------------------------------- mandatory TOTP (ES-53)
+
+
+def test_totp_is_enforced_behind_a_reverse_proxy(
+    base_env: dict[str, str], engine: Engine, password: str, totp_clock: TotpClock
+) -> None:
+    """Fresh setup: nothing but the enrolment until TOTP is on."""
+    behind = load_settings({**base_env, "PAPERWOOB_TRUSTED_PROXIES": "10.9.9.9/32"})
+    browser = Browser(create_app(behind, engine))
+    browser.totp_code = totp_clock.code
+    browser.setup_admin(ADMIN, password)
+    for path in ("/setup/paperless", "/setup/done", "/", "/accounts", "/security", "/modules"):
+        response = browser.get(path)
+        assert response.status_code == 303, path
+        assert response.headers["location"] == "/setup/totp", path
+    browser.enable_totp()
+    assert browser.get("/setup/paperless").status_code == 200
+    assert browser.get("/setup/done").status_code == 200
+    assert browser.get("/accounts").status_code == 200
+
+
+def test_totp_is_enforced_after_moving_behind_a_reverse_proxy(
+    settings: Settings,
+    base_env: dict[str, str],
+    engine: Engine,
+    password: str,
+    totp_clock: TotpClock,
+) -> None:
+    """An existing administrator without TOTP: the next request asks for it,
+    the existing session included; nothing is locked."""
+    before = Browser(create_app(settings, engine))
+    before.setup_admin(ADMIN, password)
+    assert before.get("/setup/done").status_code == 200
+    behind = load_settings({**base_env, "PAPERWOOB_TRUSTED_PROXIES": "10.9.9.9/32"})
+    after = Browser(create_app(behind, engine))
+    after.totp_code = totp_clock.code
+    after.client.cookies = before.client.cookies  # the same browser, after the restart
+    response = after.get("/accounts")
+    assert response.headers["location"] == "/security/totp?required=1"
+    assert after.get("/security/totp?required=1").status_code == 200
+    after.enable_totp("/security/totp?required=1")
+    assert after.get("/accounts").status_code == 200

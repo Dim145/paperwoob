@@ -30,7 +30,10 @@ docker run --rm ghcr.io/dim145/paperwoob generate-key
 ```
 
 Keep it in your password manager and in an environment file readable only
-by root, outside `appdata`, e.g. `/boot/config/paperwoob.env` (mode 600):
+by root, outside `appdata` and excluded from your backups — not on the USB
+flash drive, which Unraid's flash backup saves and whose FAT filesystem
+ignores file modes. For example `/mnt/user/system/secrets/paperwoob.env`
+(mode 600, share excluded from backups):
 
 ```
 PAPERWOOB_SECRET_KEY=<the key>
@@ -40,7 +43,7 @@ PAPERWOOB_SECRET_KEY=<the key>
 
 Add a stack, paste [`deploy/compose.yaml`](../../deploy/compose.yaml) and
 adapt: the image digest, `./data` → `/mnt/user/appdata/paperwoob/data`,
-`env_file` → `/boot/config/paperwoob.env`, the published address (the
+`env_file` → the environment file of step 2, the published address (the
 server's LAN IP), `PAPERWOOB_BASE_URL`, `PAPERWOOB_ALLOWED_HOSTS` and the
 Paperless network.
 

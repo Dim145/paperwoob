@@ -78,20 +78,20 @@ key="$(docker run --rm --network none "$image" generate-key 2>/dev/null)"
 umask 077
 printf 'PAPERWOOB_SECRET_KEY=%s\nPAPERWOOB_PAPERLESS_TOKEN=%s\n' "$key" "$token" >"$work/paperwoob.env"
 
-check="$(cli paperless check)"
+check="$(cli paperless check 2>&1)"
 grep -q "can be used" <<<"$check" || fail "paperless check: $check"
 grep -q "administration" <<<"$check" && fail "dedicated user reported as admin"
 pass "least-privileged token accepted (ES-31)"
 
 login="e2e${RANDOM}x"
-printf 'pw-%s\n' "$login" | cli account add Phone --module paperwoob_fake --modules-dir /modules \
-  --param "login=$login" --param documents=3 >/dev/null
+added="$(printf 'pw-%s\n' "$login" | cli account add Phone --module paperwoob_fake \
+  --modules-dir /modules --param "login=$login" --param documents=3 2>&1)"
 cli mapping type-set bill Invoice >/dev/null
 cli mapping field-set total_price Amount >/dev/null
 cli mapping field-set source_id Source >/dev/null
 cli classify Phone --correspondent Telecom --title '{account} – {label}' >/dev/null
 
-first="$(cli sync Phone --modules-dir /modules --non-interactive --wait 300)"
+first="$(cli sync Phone --modules-dir /modules --non-interactive --wait 300 2>&1)"
 while IFS= read -r line; do echo "     $line"; done <<<"$first"
 grep -q "imported=3" <<<"$first" || fail "first synchronisation did not import 3 documents"
 
@@ -118,7 +118,7 @@ assert all(d["document_type"] is None for d in others if "Document 2025-11" in d
 PY
 pass "documents in Paperless with title, date, correspondent, type, tags and custom fields"
 
-second="$(cli sync Phone --modules-dir /modules --non-interactive --wait 60)"
+second="$(cli sync Phone --modules-dir /modules --non-interactive --wait 60 2>&1)"
 grep -q "uploaded=0" <<<"$second" || fail "second synchronisation uploaded again"
 count="$(admin_api GET "/documents/?tags__id__all=$tag" | jq_py 'd["count"]')"
 [[ "$count" == "3" ]] || fail "documents duplicated in Paperless ($count)"
@@ -133,7 +133,8 @@ files = [p for p in pathlib.Path("/d").rglob("*") if p.is_file()]
 print(sum(p.read_bytes().count(s) for p in files for s in secrets))')"
 [[ "$hits" == "0" ]] || fail "secrets found in clear in /data ($hits)"
 for secret in "pw-$login" "$token" "$key"; do
-  if grep -qF -- "$secret" <<<"$check$first$second"; then fail "a secret appears in the output"; fi
+  # Command output and service log (stderr) of every command.
+  if grep -qF -- "$secret" <<<"$check$added$first$second"; then fail "a secret appears in the output"; fi
 done
 pass "no secret in clear in /data nor in the output (spec 12.1)"
 

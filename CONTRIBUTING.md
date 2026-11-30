@@ -122,3 +122,8 @@ Maintainers only. Version tags `vX.Y.Z` must be protected by a tag ruleset
    then publishes the signed multi-architecture image with its SBOM and
    provenance, and the GitHub release with the notes and the image size.
 
+Release from the latest version line only: every release also moves the
+`latest` tag. After the first release, make the `paperwoob` container
+package public in the package settings (packages published from a personal
+account start private), so that anyone can pull and verify it.
+
