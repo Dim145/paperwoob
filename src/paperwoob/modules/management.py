@@ -24,7 +24,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from paperwoob import audit
+from paperwoob import audit, settings_store
 from paperwoob.config import Settings, UpdatePolicy
 from paperwoob.db.models import Account, Module, Repository
 from paperwoob.db.types import utcnow
@@ -64,10 +64,34 @@ from paperwoob.vault import Vault
 FROZEN = "frozen"
 
 
-def effective_policy(module: Module, settings: Settings) -> str:
-    """``auto``, ``notify``, ``off`` or ``frozen``."""
+#: Global policy chosen in the interface when the environment does not set it.
+GLOBAL_POLICY_SETTING = "modules.update_policy"
+
+
+def global_policy(session: Session, settings: Settings) -> UpdatePolicy:
+    """``PAPERWOOB_WOOB_UPDATE_POLICY`` when set, else the interface choice (EF-65)."""
+    if settings.woob_update_policy_locked:
+        return settings.woob_update_policy
+    stored = settings_store.get(session, GLOBAL_POLICY_SETTING)
+    try:
+        return UpdatePolicy(stored) if stored else settings.woob_update_policy
+    except ValueError:
+        return settings.woob_update_policy
+
+
+def set_global_policy(
+    session: Session, settings: Settings, policy: UpdatePolicy, *, actor: str
+) -> None:
+    if settings.woob_update_policy_locked:
+        raise ModuleInstallError("the update policy is set by PAPERWOOB_WOOB_UPDATE_POLICY")
+    settings_store.set_value(session, GLOBAL_POLICY_SETTING, policy.value, actor=actor)
+    session.commit()
+
+
+def effective_policy(module: Module, default: UpdatePolicy) -> str:
+    """``auto``, ``notify``, ``off`` or ``frozen``; ``default`` is :func:`global_policy`."""
     if module.update_policy is ModuleUpdatePolicy.INHERIT:
-        return settings.woob_update_policy.value
+        return default.value
     return module.update_policy.value
 
 
@@ -276,6 +300,8 @@ class UpdateReport:
     #: ``(module, installed, offered, policy)`` left for a human (notify, off, frozen).
     pending: list[tuple[str, str, str, str]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    #: The update itself succeeded, but its parameters could not be read (WM-34).
+    warnings: list[str] = field(default_factory=list)
     #: ``{account: reasons}`` of the accounts moved to ``config_review`` (WM-34).
     reviews: dict[str, list[str]] = field(default_factory=dict)
     skipped: bool = False
@@ -299,9 +325,10 @@ def update_modules(
     """
     report = UpdateReport()
     installed = list(session.scalars(select(Module).where(Module.installed_version.is_not(None))))
-    policies = {module.name: effective_policy(module, settings) for module in installed}
+    default = global_policy(session, settings)
+    policies = {module.name: effective_policy(module, default) for module in installed}
     nothing_automatic = all(policy in {"off", FROZEN} for policy in policies.values())
-    if honour_policies and settings.woob_update_policy is UpdatePolicy.OFF and nothing_automatic:
+    if honour_policies and default is UpdatePolicy.OFF and nothing_automatic:
         report.skipped = True
         return report
     checker = verifier or GpgvVerifier.locate(settings.worker_sandbox.value)
@@ -343,7 +370,7 @@ def update_modules(
                 try:
                     review = review_parameters(session, settings, vault, name, actor=actor)
                 except (ProviderError, ModuleTamperedError, ModulesBusyError) as exc:
-                    report.errors.append(f"{name}: parameters could not be read ({exc})")
+                    report.warnings.append(f"{name}: parameters could not be read ({exc})")
                     continue
                 report.reviews.update(review.accounts)
     return report

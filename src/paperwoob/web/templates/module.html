@@ -1,0 +1,126 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  {{ m.back("/modules", "woob modules") }}
+  <div class="title-row">
+    <h1 class="t-title mono">{{ name }}</h1>
+    {% if module %}
+    {% if module.status.value == "tampered" %}{{ m.badge("Altered", "error") }}{% else %}{{ m.badge("Verified", "success") }}{% endif %}
+    {% if policy == "frozen" %}{{ m.badge("Frozen", "info") }}{% endif %}
+    {% endif %}
+  </div>
+  {% if offer %}<p class="t-summary">{{ offer.entry.description }}</p>{% endif %}
+</div>
+{{ m.flash(message, messages) }}
+{% if module and module.status.value == "tampered" %}
+<div class="alert alert-error" role="alert"><p>{{ _("The files of this module differ from its signed version: no account can use it until it is restored, reinstalled or removed.") }}{% if module.status_message %} <span class="t-small">({{ module.status_message }})</span>{% endif %}</p></div>
+{% endif %}
+
+<div class="columns">
+  <div class="stack">
+    {% if module %}
+    <section class="section" aria-labelledby="actions-title">
+      <h2 class="t-section" id="actions-title">{{ _("Maintenance") }}</h2>
+      <div class="card"><div class="rows">
+        {% if update %}
+        <div class="row row-center">
+          <div class="row-main"><span class="t-strong">{{ _("Update to {version}", version=format_version(module.available_version)) }}</span><span class="t-small t-muted">{% if policy == "frozen" %}{{ _("Unfreeze the module first.") }}{% else %}{{ _("Signature and files are verified before anything changes.") }}{% endif %}</span></div>
+          {% if policy != "frozen" %}<form method="post" action="/modules/{{ name }}/update">{{ m.csrf() }}<button class="btn btn-small" type="submit">{{ _("Update") }}</button></form>{% endif %}
+        </div>
+        {% endif %}
+        {% if rollback %}
+        <div class="row row-center">
+          <div class="row-main"><span class="t-strong">{{ _("Go back to {version}", version=format_version(module.previous_version)) }}</span><span class="t-small t-muted">{{ _("Reinstalls the previous version from its kept archive, then freezes the module.") }}</span></div>
+          <form method="post" action="/modules/{{ name }}/rollback">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("Roll back") }}</button></form>
+        </div>
+        {% endif %}
+        <div class="row row-center">
+          <div class="row-main"><span class="t-strong">{{ _("Restore the installed version") }}</span><span class="t-small t-muted">{{ _("Reinstalls it from its verified archive, for example after an alteration.") }}</span></div>
+          <form method="post" action="/modules/{{ name }}/restore">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("Restore") }}</button></form>
+        </div>
+        <div class="row row-center">
+          <div class="row-main"><span class="t-strong">{{ _("Remove the module") }}</span><span class="t-small t-muted">{% if accounts %}{{ _("Used by an account: delete or change those accounts first.") }}{% else %}{{ _("Its files and archives are deleted.") }}{% endif %}</span></div>
+          {% if not accounts %}<form method="post" action="/modules/{{ name }}/remove">{{ m.csrf() }}<button class="btn btn-quiet btn-small" type="submit">{{ _("Remove") }}</button></form>{% endif %}
+        </div>
+      </div></div>
+    </section>
+
+    <section class="section" aria-labelledby="policy-title">
+      <h2 class="t-section" id="policy-title">{{ _("Update policy") }}</h2>
+      <form class="card" method="post" action="/modules/{{ name }}/policy">
+        <div class="card-body form">
+          {{ m.csrf() }}
+          {% for value in own_policies %}
+          <label class="choice">
+            <input type="radio" name="policy" value="{{ value }}"{% if value == own_policy %} checked{% endif %}>
+            <span class="choice-text">
+              {% if value == "inherit" %}
+              <span>{{ _("Follow the general setting ({policy})", policy=_(policy_labels[default_policy])) }}</span>
+              {% else %}
+              <span>{{ _(policy_labels[value]) }}</span>
+              {% endif %}
+              {% if value == "frozen" %}<span class="t-small t-muted">{{ _("Never updated, even by hand, until you change this.") }}</span>{% endif %}
+            </span>
+          </label>
+          {% endfor %}
+          <div class="actions"><button class="btn btn-secondary" type="submit">{{ _("Save") }}</button></div>
+        </div>
+      </form>
+    </section>
+    {% elif offer %}
+    <section class="section">
+      <div class="card"><div class="card-body">
+        {% if offer.entry.compatible %}
+        <form method="post" action="/modules/{{ name }}/install">{{ m.csrf() }}
+          <p>{{ _("The module and the modules it needs are downloaded, their signatures and files verified.") }}</p>
+          <div class="actions"><button class="btn" type="submit">{{ _("Install") }}</button></div>
+        </form>
+        {% else %}
+        <p>{{ _("This module needs another woob version ({spec}) than the one of this image.", spec=offer.entry.woob_spec) }}</p>
+        {% endif %}
+      </div></div>
+    </section>
+    {% endif %}
+
+    <section class="section" aria-labelledby="history-title">
+      <h2 class="t-section" id="history-title">{{ _("Module history") }}</h2>
+      {% if history %}
+      <div class="card"><div class="rows">
+        {% for line in history %}
+        <div class="row row-line history-line">
+          <span class="t-small t-muted nowrap">{{ t.moment(line.when) }}</span>
+          <span class="t-strong{% if line.tone == 'error' %} field-error{% endif %}">{{ line.title }}</span>
+          <span class="t-small t-muted">{{ line.text }}</span>
+        </div>
+        {% endfor %}
+      </div></div>
+      {% else %}
+      <div class="card card-empty"><p>{{ _("Nothing happened to this module yet.") }}</p></div>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside class="stack" aria-label="{{ _('Module information') }}">
+    <dl class="card facts">
+      {% if module %}
+      <div class="fact"><dt>{{ _("Installed") }}</dt><dd class="mono">{{ format_version(module.installed_version) }}</dd></div>
+      <div class="fact"><dt>{{ _("Available") }}</dt><dd class="mono">{{ format_version(module.available_version) }}</dd></div>
+      {% if module.previous_version %}<div class="fact"><dt>{{ _("Previous version") }}</dt><dd class="mono">{{ format_version(module.previous_version) }}</dd></div>{% endif %}
+      <div class="fact"><dt>{{ _("Installed on") }}</dt><dd>{{ t.moment(module.installed_at) }}</dd></div>
+      {% elif offer %}
+      <div class="fact"><dt>{{ _("Version") }}</dt><dd class="mono">{{ format_version(offer.entry.version) }}</dd></div>
+      {% endif %}
+      {% if repository %}<div class="fact"><dt>{{ _("Repository") }}</dt><dd class="mono t-small">{{ repository.url }}</dd></div>
+      {% elif offer %}<div class="fact"><dt>{{ _("Repository") }}</dt><dd class="mono t-small">{{ offer.repository.url }}</dd></div>{% endif %}
+      {% if offer %}
+      {% if offer.entry.dependencies %}<div class="fact"><dt>{{ _("Needs") }}</dt><dd class="mono">{{ offer.entry.dependencies|join(", ") }}</dd></div>{% endif %}
+      <div class="fact"><dt>{{ _("Maintainer") }}</dt><dd>{{ offer.entry.maintainer or "—" }}</dd></div>
+      <div class="fact"><dt>{{ _("Licence") }}</dt><dd>{{ offer.entry.license or "—" }}</dd></div>
+      {% endif %}
+      <div class="fact"><dt>{{ _("Accounts") }}</dt><dd>{% for account in accounts %}<a href="/accounts/{{ account.id }}">{{ account.name }}</a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd></div>
+    </dl>
+  </aside>
+</div>
+{% endblock %}

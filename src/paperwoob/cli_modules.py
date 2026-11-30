@@ -22,6 +22,7 @@ from paperwoob.modules.installer import InstallResult, install_module
 from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, verify_installed
 from paperwoob.modules.management import (
     effective_policy,
+    global_policy,
     remove_module,
     restore_module,
     rollback_module,
@@ -68,7 +69,7 @@ def cmd_module_list(args: argparse.Namespace) -> int:
             if not args.all and module is None and not documents:
                 continue
             if module is not None and module.installed_version:
-                policy = effective_policy(module, ctx.settings)
+                policy = effective_policy(module, global_policy(session, ctx.settings))
                 state = f"{module.status.value} ({module.installed_version}, {policy})"
             elif offer is not None and not offer.entry.compatible:
                 state = f"needs woob {offer.entry.woob_spec}"
@@ -117,6 +118,8 @@ def cmd_module_update(_args: argparse.Namespace) -> int:
         _review(session, ctx, [result.name for result in report.updated])
     for name, installed, offered, policy in report.pending:
         out(f"not updated: {name} {installed} -> {offered} ({policy})")
+    for warning in report.warnings:
+        out(f"warning: {warning}")
     for error in report.errors:
         out(f"error: {error}")
     if not report.updated and not report.pending and not report.errors:
@@ -129,7 +132,8 @@ def cmd_module_policy(args: argparse.Namespace) -> int:
         module = set_update_policy(
             session, args.module, ModuleUpdatePolicy(args.policy), actor=CLI_ACTOR
         )
-        out(f"{module.name}: update policy {effective_policy(module, ctx.settings)}")
+        default = global_policy(session, ctx.settings)
+        out(f"{module.name}: update policy {effective_policy(module, default)}")
     return 0
 
 

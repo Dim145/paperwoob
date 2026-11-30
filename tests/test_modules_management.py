@@ -29,9 +29,11 @@ from paperwoob.modules.installer import ModuleInstallError, archive_path, instal
 from paperwoob.modules.integrity import ModuleTamperedError, verified_module_dir, verify_installed
 from paperwoob.modules.management import (
     effective_policy,
+    global_policy,
     remove_module,
     restore_module,
     rollback_module,
+    set_global_policy,
     set_update_policy,
     update_modules,
 )
@@ -252,16 +254,29 @@ def test_rollback_needs_a_verified_previous_archive(
 # --------------------------------------------------------------------------- policies
 
 
-def test_effective_policies(settings: Settings, base_env: dict[str, str]) -> None:
+def test_effective_policies() -> None:
     module = Module(name="x", update_policy=ModuleUpdatePolicy.INHERIT)
-    assert effective_policy(module, settings) == "auto"
-    off = load_settings({**base_env, "PAPERWOOB_WOOB_UPDATE_POLICY": "off"})
-    assert off.woob_update_policy is UpdatePolicy.OFF
-    assert effective_policy(module, off) == "off"
+    assert effective_policy(module, UpdatePolicy.AUTO) == "auto"
+    assert effective_policy(module, UpdatePolicy.OFF) == "off"
     module.update_policy = ModuleUpdatePolicy.NOTIFY
-    assert effective_policy(module, off) == "notify"
+    assert effective_policy(module, UpdatePolicy.OFF) == "notify"
     module.update_policy = ModuleUpdatePolicy.FROZEN
-    assert effective_policy(module, settings) == "frozen"
+    assert effective_policy(module, UpdatePolicy.AUTO) == "frozen"
+
+
+def test_global_policy_follows_the_environment_first(
+    engine: Engine, settings: Settings, base_env: dict[str, str]
+) -> None:
+    with Session(engine) as db:
+        assert not settings.woob_update_policy_locked
+        assert global_policy(db, settings) is UpdatePolicy.AUTO
+        set_global_policy(db, settings, UpdatePolicy.NOTIFY, actor="admin")
+        assert global_policy(db, settings) is UpdatePolicy.NOTIFY
+        locked = load_settings({**base_env, "PAPERWOOB_WOOB_UPDATE_POLICY": "off"})
+        assert locked.woob_update_policy_locked
+        assert global_policy(db, locked) is UpdatePolicy.OFF
+        with pytest.raises(ModuleInstallError, match="PAPERWOOB_WOOB_UPDATE_POLICY"):
+            set_global_policy(db, locked, UpdatePolicy.AUTO, actor="admin")
 
 
 def test_automatic_updates_follow_the_policies(

@@ -1237,6 +1237,134 @@ details.disclosure > .disclosure-body {
   }
 }
 
+/* woob modules page (Figma 8:114). */
+.repo-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 32px;
+  padding: 16px 20px;
+}
+.repo-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+.repo-main h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+}
+.repo-main p {
+  margin: 2px 0 0;
+}
+.repo-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--green);
+}
+.repo-icon-error {
+  color: var(--red);
+}
+.repo-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin: 0;
+}
+.repo-facts dd {
+  margin: 2px 0 0;
+}
+.fingerprint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  max-width: 300px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.policy-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+}
+.policy-bar h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.policy-bar p {
+  flex: 1 1 280px;
+  margin: 0;
+}
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+}
+.segment {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.segment[aria-pressed="true"] {
+  background: var(--stamp-pale);
+  color: var(--stamp);
+  font-weight: 600;
+}
+.segment:disabled {
+  cursor: not-allowed;
+}
+.segment:disabled:not([aria-pressed="true"]) {
+  color: var(--ink-2);
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  border-bottom: 1px solid var(--rule);
+}
+.tab {
+  padding: 8px 0 10px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.tab:hover {
+  color: var(--ink);
+}
+.tab[aria-current="page"] {
+  border-bottom-color: var(--stamp);
+  color: var(--stamp);
+  font-weight: 600;
+}
+.version-new {
+  color: var(--stamp);
+  font-weight: 600;
+}
+.history-line {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1.1fr) minmax(0, 2fr);
+  gap: 4px 20px;
+}
+@media (max-width: 900px) {
+  .history-line {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

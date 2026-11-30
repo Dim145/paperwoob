@@ -1,18 +1,251 @@
 {% extends "app.html" %}
+{% import "macros.html" as m with context %}
 {% block title %}{{ _("woob modules") }}{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1 class="t-title">{{ _("woob modules") }}</h1>
-  <p class="t-summary">{{ _("Each module knows how to log in to one website. Installing, updating and verifying modules from this page arrives in a later version.") }}</p>
+  <div class="title-row">
+    <h1 class="t-title">{{ _("woob modules") }}</h1>
+    <span class="spacer"></span>
+    <form class="inline-form" method="post" action="/modules/check">{{ m.csrf() }}<button class="btn btn-secondary" type="submit">{{ _("Check now") }}</button></form>
+    {% if pending %}
+    <form class="inline-form" method="post" action="/modules/update">{{ m.csrf() }}<button class="btn" type="submit">{% if pending|length == 1 %}{{ _("Update {module}", module=pending[0].module.name) }}{% else %}{{ ngettext("Update {count} module", "Update {count} modules", pending|length) }}{% endif %}</button></form>
+    {% endif %}
+  </div>
+  <p class="t-summary">
+    {% if rows %}{{ ngettext("{count} module is installed.", "{count} modules are installed.", rows|length) }}{% else %}{{ _("No module installed yet: install one from the catalogue.") }}{% endif %}
+    {%- if awaiting %} {{ ngettext("An update awaits your approval for {names}.", "Updates await your approval for {names}.", awaiting|length, names=awaiting|map(attribute="module.name")|join(", ")) }}{% endif %}
+    {%- if tampered %} {{ ngettext("{names} was altered and cannot be used until it is restored.", "{names} were altered and cannot be used until they are restored.", tampered|length, names=tampered|join(", ")) }}{% endif %}
+  </p>
 </div>
-<section class="section" aria-labelledby="installed-title">
-  <h2 class="t-section" id="installed-title">{{ _("Installed modules") }}</h2>
-  {% if modules %}
+
+{{ m.flash(message, messages) }}
+{{ m.errors_box(errors) }}
+{% if unexpected %}
+<div class="alert alert-error" role="alert"><p>{{ _("Unexpected files in the modules directory: no module can be used until they are removed.") }} <span class="mono">{{ unexpected|join(", ") }}</span></p></div>
+{% endif %}
+
+<section class="card repo-card" aria-labelledby="repo-title">
+  <div class="repo-main">
+    <svg class="repo-icon{% if official and official.last_error %} repo-icon-error{% endif %}" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>{% if not (official and official.last_error) %}<path d="M8.5 12l2.4 2.4L15.5 9.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>{% endif %}</svg>
+    <div>
+      <h2 class="t-strong" id="repo-title">{{ _("Official woob repository") }}</h2>
+      {% if official and official.last_error %}
+      <p class="t-small field-error">{{ _("Last check failed: {reason}", reason=official.last_error) }}</p>
+      {% elif official and official.last_index_update %}
+      <p class="t-small t-muted">{{ _("Signature verified with the expected keyring. Index updated {when}.", when=t.moment(official.last_index_update)) }}</p>
+      {% else %}
+      <p class="t-small t-muted">{{ _("Not checked yet: use “Check now”.") }}</p>
+      {% endif %}
+    </div>
+  </div>
+  <dl class="repo-facts">
+    <div>
+      <dt class="t-small t-muted">{{ _("Keyring fingerprint (SHA-256)") }}</dt>
+      <dd class="mono fingerprint">{% for group in official_fingerprint %}<span>{{ group }}</span> {% endfor %}</dd>
+    </div>
+    <div>
+      <dt class="t-small t-muted">{{ _("woob core") }}</dt>
+      <dd>{{ _("{version}, provided by the image", version=woob_version) }}</dd>
+    </div>
+  </dl>
+</section>
+
+<section class="policy-bar" aria-labelledby="policy-title">
+  <h2 class="t-strong" id="policy-title">{{ _("Updates") }}</h2>
+  <form class="segmented" method="post" action="/modules/policy">
+    {{ m.csrf() }}
+    {% for value in policies %}
+    <button class="segment" type="submit" name="policy" value="{{ value }}" aria-pressed="{{ 'true' if value == default_policy else 'false' }}"{% if policy_locked %} disabled{% endif %}>{{ _(policy_labels[value]) }}</button>
+    {% endfor %}
+  </form>
+  <p class="t-small t-muted">
+    {{ _("Always subject to the signature and integrity checks. A frozen module is never updated automatically.") }}
+    {% if policy_locked %}{{ _("Set by PAPERWOOB_WOOB_UPDATE_POLICY.") }}{% endif %}
+  </p>
+</section>
+
+<nav class="tabs" aria-label="{{ _('Module views') }}">
+  <a class="tab" href="/modules"{% if tab == "installed" %} aria-current="page"{% endif %}>{{ _("Installed ({count})", count=rows|length) }}</a>
+  <a class="tab" href="/modules?tab=catalogue"{% if tab == "catalogue" %} aria-current="page"{% endif %}>{{ _("Catalogue") }}</a>
+  <a class="tab" href="/modules?tab=repositories"{% if tab == "repositories" %} aria-current="page"{% endif %}>{{ _("Repositories") }}</a>
+</nav>
+
+{% if tab == "installed" %}
+{% if rows %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="{{ _('Installed modules') }}">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Module") }}</th>
+        <th scope="col">{{ _("Installed") }}</th>
+        <th scope="col">{{ _("Available") }}</th>
+        <th scope="col">{{ _("Accounts") }}</th>
+        <th scope="col">{{ _("Integrity") }}</th>
+        <th scope="col">{{ _("Policy") }}</th>
+        <th scope="col" class="col-actions">{{ _("Action") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <th scope="row">
+          <span class="cell-title">
+            <a class="mono" href="/modules/{{ row.module.name }}">{{ row.module.name }}</a>
+            {% if row.description %}<span class="t-small t-muted">{{ row.description }}</span>{% endif %}
+          </span>
+        </th>
+        <td class="mono t-small nowrap" data-label="{{ _('Installed') }}">{{ format_version(row.module.installed_version) }}</td>
+        <td class="mono t-small nowrap{% if row.update %} version-new{% endif %}" data-label="{{ _('Available') }}">{{ format_version(row.module.available_version or row.module.installed_version) }}</td>
+        <td class="num" data-label="{{ _('Accounts') }}">{{ row.accounts }}</td>
+        <td data-label="{{ _('Integrity') }}">{% if row.module.status.value == "tampered" %}{{ m.badge("Altered", "error") }}{% else %}{{ m.badge("Verified", "success") }}{% endif %}</td>
+        <td data-label="{{ _('Policy') }}">{% if row.policy == "frozen" %}{{ m.badge("Frozen", "info") }}{% else %}{{ _(policy_labels[row.policy]) }}{% endif %}</td>
+        <td class="col-actions">
+          {% if row.module.status.value == "tampered" %}
+          <a class="btn btn-danger btn-small" href="/modules/{{ row.module.name }}">{{ _("Repair") }}<span class="visually-hidden"> {{ row.module.name }}</span></a>
+          {% elif row.policy == "frozen" %}
+          <form class="inline-form" method="post" action="/modules/{{ row.module.name }}/policy">{{ m.csrf() }}<input type="hidden" name="policy" value="inherit"><input type="hidden" name="back" value="list"><button class="btn btn-secondary btn-small" type="submit">{{ _("Unfreeze") }}<span class="visually-hidden"> {{ row.module.name }}</span></button></form>
+          {% elif row.update %}
+          <form class="inline-form" method="post" action="/modules/{{ row.module.name }}/update">{{ m.csrf() }}<button class="btn btn-small" type="submit">{{ _("Update") }}<span class="visually-hidden"> {{ row.module.name }}</span></button></form>
+          {% else %}
+          <a class="t-small" href="/modules/{{ row.module.name }}">{{ _("Options") }}<span class="visually-hidden"> {{ row.module.name }}</span></a>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="card card-empty"><p>{{ _("No module installed yet.") }} <a href="/modules?tab=catalogue">{{ _("Open the catalogue") }}</a></p></div>
+{% endif %}
+
+<section class="section" aria-labelledby="history-title">
+  <h2 class="t-section" id="history-title">{{ _("Module history") }}</h2>
+  {% if history %}
   <div class="card"><div class="rows">
-    {% for name in modules %}<div class="row row-center"><code>{{ name }}</code></div>{% endfor %}
+    {% for line in history %}
+    <div class="row row-line history-line">
+      <span class="t-small t-muted nowrap">{{ t.moment(line.when) }}</span>
+      <span class="t-strong{% if line.tone == 'error' %} field-error{% endif %}">{{ line.title }}</span>
+      <span class="t-small t-muted">{{ line.text }}</span>
+    </div>
+    {% endfor %}
   </div></div>
   {% else %}
-  <div class="card card-empty"><p>{{ _("No module installed yet.") }}</p></div>
+  <div class="card card-empty"><p>{{ _("Nothing happened to the modules yet.") }}</p></div>
   {% endif %}
 </section>
+
+{% elif tab == "catalogue" %}
+<form class="filters" method="get" action="/modules" role="search" aria-label="{{ _('Search the catalogue') }}">
+  <input type="hidden" name="tab" value="catalogue">
+  <div class="field">
+    <label for="c-q">{{ _("Name or website") }}</label>
+    <input type="search" id="c-q" name="q" value="{{ query }}" maxlength="64">
+  </div>
+  <label class="choice">
+    <input type="checkbox" name="all" value="1"{% if show_all %} checked{% endif %}>
+    <span class="choice-text"><span>{{ _("Include modules without documents") }}</span></span>
+  </label>
+  <div class="actions"><button class="btn btn-secondary" type="submit">{{ _("Filter") }}</button></div>
+</form>
+<p class="t-small t-muted" role="status">{{ ngettext("{count} module", "{count} modules", catalogue|length) }}{% if not catalogue_total %} — {{ _("The catalogue is empty: use “Check now”.") }}{% endif %}</p>
+{% if catalogue %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="{{ _('Catalogue') }}">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Module") }}</th>
+        <th scope="col">{{ _("Version") }}</th>
+        <th scope="col">{{ _("Repository") }}</th>
+        <th scope="col" class="col-actions">{{ _("Action") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for offer in catalogue %}
+      <tr>
+        <th scope="row">
+          <span class="cell-title">
+            <span class="mono">{{ offer.entry.name }}</span>
+            <span class="t-small t-muted">{{ offer.entry.description }}</span>
+          </span>
+        </th>
+        <td class="mono t-small nowrap" data-label="{{ _('Version') }}">{{ format_version(offer.entry.version) }}</td>
+        <td class="t-small" data-label="{{ _('Repository') }}">{{ offer.repository.name or offer.repository.url }}</td>
+        <td class="col-actions">
+          {% if offer.entry.name in installed_names %}
+          {{ m.badge("Already installed", "success") }}
+          {% elif not offer.entry.compatible %}
+          {{ m.badge("Needs another woob", "neutral") }}<span class="visually-hidden"> {{ offer.entry.woob_spec }}</span>
+          {% else %}
+          <form class="inline-form" method="post" action="/modules/{{ offer.entry.name }}/install">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("Install") }}<span class="visually-hidden"> {{ offer.entry.name }}</span></button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% else %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="{{ _('Repositories') }}">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Repository") }}</th>
+        <th scope="col">{{ _("Keyring (SHA-256)") }}</th>
+        <th scope="col">{{ _("Priority") }}</th>
+        <th scope="col">{{ _("Index") }}</th>
+        <th scope="col" class="col-actions">{{ _("Action") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for repo in repositories %}
+      <tr>
+        <th scope="row">
+          <span class="cell-title">
+            <span class="mono">{{ repo.url }}</span>
+            <span class="t-small t-muted">{{ repo.name or "—" }}{% if not repo.enabled %} · {{ _("disabled") }}{% endif %}</span>
+          </span>
+        </th>
+        <td class="mono t-small" data-label="{{ _('Keyring (SHA-256)') }}">{{ fingerprint_groups(repo.keyring_fingerprint)[:4]|join(" ") }}…</td>
+        <td class="num" data-label="{{ _('Priority') }}">{{ repo.priority }}</td>
+        <td class="t-small" data-label="{{ _('Index') }}">
+          {% if repo.last_error %}<span class="field-error">{{ repo.last_error }}</span>
+          {% elif repo.last_index_update %}{{ t.moment(repo.last_index_update) }}{% if repo.obsolete %} · {{ _("no longer updated for this woob") }}{% endif %}
+          {% else %}{{ _("never checked") }}{% endif %}
+        </td>
+        <td class="col-actions">
+          <form class="inline-form" method="post" action="/modules/repositories/{{ repo.id }}/toggle">{{ m.csrf() }}<button class="link-button" type="submit">{{ _("Disable") if repo.enabled else _("Enable") }}<span class="visually-hidden"> {{ repo.url }}</span></button></form>
+          {% if official is none or repo.id != official.id %}
+          <form class="inline-form" method="post" action="/modules/repositories/{{ repo.id }}/remove">{{ m.csrf() }}<button class="link-button" type="submit">{{ _("Remove") }}<span class="visually-hidden"> {{ repo.url }}</span></button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="t-small t-muted">{{ _("When several repositories offer the same module, the one with the highest priority wins.") }}</p>
+
+<section class="section" aria-labelledby="add-repo-title">
+  <h2 class="t-section" id="add-repo-title">{{ _("Add a signed repository") }}</h2>
+  {% if allow_custom %}
+  <div class="card"><div class="card-body">
+    <form class="form" method="post" action="/modules/repositories">
+      {{ m.csrf() }}
+      <p class="t-small t-muted">{{ _("Only add a repository you trust: its modules run with access to the websites of your accounts. Its keyring is pinned by its SHA-256 and its index must be signed.") }}</p>
+      {{ m.field_text("url", _("Address (https://)"), required=true, autocomplete="off") }}
+      {{ m.field_text("fingerprint", _("SHA-256 of the keyring (trusted.gpg)"), required=true, autocomplete="off") }}
+      {{ m.field_text("priority", _("Priority"), value="10", type="number") }}
+      <div class="actions"><button class="btn" type="submit">{{ _("Add the repository") }}</button></div>
+    </form>
+  </div></div>
+  {% else %}
+  <div class="card card-empty"><p>{{ _("Third-party repositories are disabled. Set PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES=true to add one.") }}</p></div>
+  {% endif %}
+  <p class="t-small t-muted">{% if allow_unsigned %}{{ _("Unsigned local module directories are allowed (PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES): use them from the command line with --modules-dir, for development only.") }}{% else %}{{ _("Unsigned local module directories are refused.") }}{% endif %}</p>
+</section>
+{% endif %}
 {% endblock %}

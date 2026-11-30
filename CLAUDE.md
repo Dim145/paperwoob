@@ -83,8 +83,8 @@ design tokens).
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
-| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (steps 1–6 done 2026-11-30) |
-| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
+| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), end-of-milestone review pending |
+| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | next |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
 ## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
@@ -175,8 +175,12 @@ The maintainer asked for one step at a time, with a pause after each.
    True)`, `DiagnosticSink`; page `/accounts/<id>/diagnostic`; CLI
    `paperwoob account diagnose`. Section 4.7 itself was not available: the
    design below follows the plan line and WM-60, to check against the spec.
-7. Modules page per Figma 8:114; third-party/unsigned repositories behind
-   their flags and re-authentication (WM-12, WM-13).
+7. **Done (2026-11-30).** Modules page per Figma 8:114
+   (`web/routes/modules_pages.py`, `modules.html`, `module.html`):
+   repository card, global policy, installed / catalogue / repositories
+   tabs, module history, per-module page (policy, update, rollback,
+   restore, removal); third-party signed repositories behind
+   `PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES` and re-authentication (WM-12).
 
 ## Decisions taken during J4 (delegated by the maintainer, 2026-11-30)
 
@@ -226,6 +230,20 @@ setting. The existing `PAPERWOOB_WOOB_UPDATE_POLICY` and
   (e.g. `woob_modules/__init__.py`) refuses every worker. A tampered module
   stays refused until restored, reinstalled or removed, even if its files
   come back. Checked before each worker start and at server startup.
+- Modules page: installing, updating, rolling back, restoring, removing a
+  module and adding, enabling, disabling or removing a repository need a
+  re-authentication (they change the code workers run); "Check now" and
+  policies do not. Operations run synchronously in the request.
+- The global update policy follows EF-65: `PAPERWOOB_WOOB_UPDATE_POLICY`
+  when set (shown locked), otherwise the interface choice (setting
+  `modules.update_policy`), default `auto`.
+- Third-party repositories (WM-12): https URL, keyring SHA-256 pinned at
+  creation, signed index required, priority -100..100. Unsigned local
+  directories (WM-13) stay a command-line, development-only feature
+  (`--modules-dir` with `PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES`): the page
+  only states whether they are allowed.
+- Module versions (`YYYYmmddHHMM` stamps) are displayed as
+  `YYYY-MM-DD HH:MM`.
 - Parameter review (WM-34) compares keys only (kind, required, secrecy,
   choices), never values: an account is flagged when a new required
   parameter is missing, or a parameter it sets was removed or changed.

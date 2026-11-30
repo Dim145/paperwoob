@@ -121,6 +121,8 @@ class Settings:
     worker_memory_limit: int
     worker_sandbox: SandboxMode
     woob_update_policy: UpdatePolicy
+    #: Set in the environment: the interface shows it locked (EF-65).
+    woob_update_policy_locked: bool
     woob_keyring_fingerprint: str
     allow_custom_repositories: bool
     allow_unsigned_repositories: bool
@@ -434,6 +436,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         worker_memory_limit=worker_memory_limit,
         worker_sandbox=r.enum("WORKER_SANDBOX", SandboxMode, SandboxMode.AUTO),
         woob_update_policy=r.enum("WOOB_UPDATE_POLICY", UpdatePolicy, UpdatePolicy.AUTO),
+        woob_update_policy_locked=r.raw("WOOB_UPDATE_POLICY") is not None,
         woob_keyring_fingerprint=r.get(
             "WOOB_KEYRING_FINGERPRINT", _parse_fingerprint, OFFICIAL_WOOB_KEYRING_SHA256
         ),

@@ -1,4 +1,4 @@
-"""Settings (EF-65) and the woob modules page (read-only until J4)."""
+"""Settings (EF-65)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from paperwoob.db.models import CustomFieldMapping, TypeMapping
 from paperwoob.messages import N_
 from paperwoob.paperless import configure
 from paperwoob.paperless.target import env_locked
-from paperwoob.web import paperless_ui, workers
+from paperwoob.web import paperless_ui
 from paperwoob.web.context import LANGUAGE_SETTING, Ctx, page_context, require_reauth, require_user
 from paperwoob.web.i18n import LANGUAGES
 
@@ -151,9 +151,3 @@ def save_language(ctx: CtxDep) -> Response:
         settings_store.set_value(ctx.db, LANGUAGE_SETTING, lang, actor=ctx.actor)
         ctx.db.commit()
     return ctx.redirect("/settings?msg=language#language")
-
-
-@router.get("/modules")
-def modules_page(ctx: CtxDep) -> Response:
-    require_user(ctx)
-    return ctx.render("modules.html", modules=workers.installed_modules(ctx.settings))

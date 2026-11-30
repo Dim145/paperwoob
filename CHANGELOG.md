@@ -6,7 +6,7 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added — J4 (woob management, in progress)
+### Added — J4 (woob management)
 
 - Signed repositories (WM-10, CT-02): `paperwoob.modules` downloads
   `trusted.gpg` and `modules.list` over HTTPS only (certificate checked, no
@@ -71,6 +71,15 @@ uses [Semantic Versioning](https://semver.org/).
   and the archive README say so.
 - Log masking: a sensitive pair inside the value of a harmless one
   (`logger: password=x`) is now masked.
+- woob modules page (Figma 8:114): official repository card (keyring
+  fingerprint, last signed index), global update policy, installed modules
+  with versions, accounts, integrity and policy, catalogue with search,
+  repositories, module history, and a page per module (policy, update,
+  rollback, restore, removal, accounts). Changes to the code workers run
+  need a re-authentication. Third-party signed repositories can be added
+  when `PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES=true`. English and French.
+- The global update policy can be chosen in the interface unless
+  `PAPERWOOB_WOOB_UPDATE_POLICY` sets it (then shown locked, EF-65).
 
 ### Added — J3 (web interface and its security base)
 

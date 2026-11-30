@@ -10,6 +10,7 @@ from paperwoob.web.routes import (
     auth,
     dashboard,
     history,
+    modules_pages,
     security_pages,
     settings_pages,
     setup,
@@ -21,6 +22,7 @@ ROUTERS: list[APIRouter] = [
     dashboard.router,
     accounts.router,
     history.router,
+    modules_pages.router,
     settings_pages.router,
     security_pages.router,
 ]

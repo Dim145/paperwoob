@@ -134,6 +134,7 @@ def test_accounts_are_flagged_when_parameters_change(
             vault=vault,
         )
         assert report.errors == []
+        assert report.warnings == []
         assert report.reviews == {
             "demo": ["new required parameter 'contract'", "parameter 'region' changed"],
         }
