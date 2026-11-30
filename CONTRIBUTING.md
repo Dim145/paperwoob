@@ -31,6 +31,24 @@ uv run mypy                 # strict type checking
 uv run bandit -c pyproject.toml -r src
 ```
 
+Interface tests in a real browser (`tests/test_browser.py`) are skipped
+until Chromium is installed for Playwright:
+
+```bash
+uv run playwright install chromium
+uv run pytest tests/test_browser.py
+```
+
+Security checks of the image (Docker needed):
+
+```bash
+docker build -t paperwoob:dev .
+scripts/check-image.sh paperwoob:dev    # no shell, no setuid, gpgv, user
+scripts/hardened-run.sh paperwoob:dev   # reference Compose file
+scripts/e2e-paperless.sh paperwoob:dev  # against a real Paperless-ngx
+scripts/zap-baseline.sh paperwoob:dev   # OWASP ZAP baseline
+```
+
 Run the service locally:
 
 ```bash

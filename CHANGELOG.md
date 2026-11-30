@@ -14,6 +14,8 @@ uses [Semantic Versioning](https://semver.org/).
 - API token use is audited: run reads once per token and per hour
   (`api.token_used`), synchronisations every time.
 - Responses carry `Cross-Origin-Embedder-Policy: require-corp`.
+- Phones: the menu no longer makes every page scroll sideways (EF-67).
+- Modules without an icon show nothing instead of a broken image.
 
 ### Added — J6 (in progress)
 
@@ -23,6 +25,10 @@ uses [Semantic Versioning](https://semver.org/).
   output of the hardened deployment.
 - OWASP ZAP baseline scan of the hardened container, public pages then the
   whole interface as administrator, in CI (`scripts/zap-baseline.sh`).
+- Interface tests in a real browser (Playwright, Chromium; spec 12.1):
+  setup wizard, account creation and synchronisation, the 2FA window,
+  module pages, phone layout and dark theme. New development dependency:
+  Playwright.
 
 ### Added — J5 (in progress)
 

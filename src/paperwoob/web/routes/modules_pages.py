@@ -9,6 +9,7 @@ a few dozen more, verified with ``gpgv`` in a confined process.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import logging
@@ -577,7 +578,10 @@ def module_icon(ctx: CtxDep, name: str) -> Response:
     if not icon.is_file() and not missing.is_file():
         offer = offers(ctx.db).get(name)
         if offer is None:
-            raise HTTPException(status_code=404)
+            if ctx.db.get(Module, name) is None:
+                raise HTTPException(status_code=404)
+            # Installed but offered by no repository (local module): no icon.
+            return _icon_response(_NO_ICON)
         try:
             with RepositoryClient(timeout=10.0) as client:
                 data = client.download(
@@ -589,11 +593,12 @@ def module_icon(ctx: CtxDep, name: str) -> Response:
             write_private(icon, data)
         else:
             write_private(missing, b"")
-    if not icon.is_file():
-        raise HTTPException(status_code=404)
-    data = icon.read_bytes()
-    if not valid_png(data):
-        raise HTTPException(status_code=404)
+    data = icon.read_bytes() if icon.is_file() else b""
+    # No icon: a transparent pixel rather than a broken image.
+    return _icon_response(data if valid_png(data) else _NO_ICON)
+
+
+def _icon_response(data: bytes) -> Response:
     return Response(
         data,
         media_type="image/png",
@@ -603,6 +608,12 @@ def module_icon(ctx: CtxDep, name: str) -> Response:
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+#: A transparent PNG of one pixel.
+_NO_ICON: Final = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="
+)
 
 
 def _back(name: str, message: str) -> str:

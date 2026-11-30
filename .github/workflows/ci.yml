@@ -48,6 +48,23 @@ jobs:
       - run: uv sync --python ${{ matrix.python }}
       - run: uv run pytest
 
+  browser:
+    name: Interface in a real browser
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv python install 3.13
+      - run: uv sync --python 3.13
+      - name: Chromium (version pinned by the locked Playwright)
+        run: uv run playwright install --with-deps chromium
+      - name: Setup wizard, account, synchronisation, 2FA window, modules, phone layout
+        env:
+          PAPERWOOB_BROWSER_TESTS: required
+        run: uv run pytest tests/test_browser.py
+
   security:
     name: Security analysis
     runs-on: ubuntu-24.04

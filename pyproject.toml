@@ -50,6 +50,7 @@ dev = [
     "bandit>=1.8",
     "httpx2>=2.16",      # required by starlette's TestClient (starlette >= 1.10)
     "mypy>=1.18",
+    "playwright>=1.50",  # interface tests in a real browser (spec 12.1), CI and optional locally
     "pytest>=8.4",
     "respx>=0.22",       # mocks httpx in Paperless client tests (spec 3.2, 12.1)
     "ruff>=0.14",

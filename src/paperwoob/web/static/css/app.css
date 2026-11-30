@@ -1179,10 +1179,14 @@ details.disclosure > .disclosure-body {
     gap: 8px;
     padding: 0;
   }
+  /* The menu takes its own line and scrolls sideways within it. */
+  .sidebar > nav {
+    order: 3;
+    flex: 1 0 100%;
+    min-width: 0;
+  }
   .nav {
     flex-direction: row;
-    order: 3;
-    width: 100%;
     margin: 0 -16px;
     padding: 0 16px;
     overflow-x: auto;

@@ -371,8 +371,11 @@ def test_catalogue_statuses_icons_and_dashboard_count(web: Web) -> None:
     assert icon.status_code == 200
     assert icon.headers["content-type"] == "image/png"
     assert icon.headers["x-content-type-options"] == "nosniff"
-    assert ui.get("/modules/future/icon").status_code == 404
-    assert ui.get("/modules/paste/icon").status_code == 404
+    # Refused icons give a transparent pixel (no broken image on the page).
+    for refused in ("future", "paste"):
+        placeholder = ui.get(f"/modules/{refused}/icon")
+        assert placeholder.status_code == 200 and placeholder.content != icon.content
+        assert b"svg" not in placeholder.content and len(placeholder.content) < 100
     assert ui.get("/modules/unknown/icon").status_code == 404
 
 

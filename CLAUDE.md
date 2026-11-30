@@ -507,6 +507,14 @@ delegation of the maintainer (2026-11-30):
   every process started; the API token is allowed only on the page that
   shows it once. The e2e test against Paperless also searches `/data` and
   the command output of the hardened deployment.
+- Browser tests: Playwright (dev dependency) drives Chromium against the
+  real server (uvicorn in a thread, simulated Paperless, fake module
+  installed); any console error (CSP violations included) or HTTP error of a
+  page or resource fails a test. Skipped without Chromium, required in CI
+  (`PAPERWOOB_BROWSER_TESTS=required`, dedicated job).
+- They found two interface bugs, fixed: the menu made every page scroll
+  sideways on a phone (EF-67), and modules without an icon showed a broken
+  image (a transparent pixel is served instead; unknown modules stay 404).
 
 ## J6 plan (prepared 2026-11-30)
 
@@ -520,8 +528,9 @@ Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
    and OWASP ZAP baseline scan of the hardened container (script + CI
    job); findings fixed. `tests/test_secret_leaks.py`,
    `scripts/zap-baseline.sh`, `tests/zap/rules.tsv`.
-3. Interface tests in a real browser (Playwright, CI): setup wizard,
-   account creation, 2FA flow, module management.
+3. **Done (2026-11-30).** Interface tests in a real browser (Playwright,
+   CI): setup wizard, account creation, 2FA flow, module management, phone
+   layout. `tests/test_browser.py`.
 4. Translations: a test that catches untranslated template text; review of
    the French wording.
 5. Documentation: README (presentation, screenshots, installation,

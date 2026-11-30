@@ -73,6 +73,7 @@ Last review: milestone J2, 2026-11-29.
 |---|---|---|
 | Secret-leak test | done | `tests/test_secret_leaks.py` (data files, service log, HTTP responses, notifications, workers' command line and environment); `scripts/e2e-paperless.sh` (`/data` and output of the hardened deployment) |
 | OWASP ZAP baseline | done | `scripts/zap-baseline.sh`, CI job `zap` |
+| Interface in a real browser | done | `tests/test_browser.py` (Playwright): no console error nor CSP violation on the critical journeys, CI job `browser` |
 
 ## Security process
 
