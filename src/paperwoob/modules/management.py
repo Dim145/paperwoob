@@ -49,9 +49,17 @@ from paperwoob.modules.installer import (
     recover_staging,
     verify_archive,
 )
-from paperwoob.modules.integrity import operation_lock, swap_lock
+from paperwoob.modules.integrity import (
+    ModulesBusyError,
+    ModuleTamperedError,
+    operation_lock,
+    swap_lock,
+)
+from paperwoob.modules.parameters import review_parameters
 from paperwoob.modules.repository import RepositoryClient, RepositoryError, SignatureVerifier
+from paperwoob.providers.base import ProviderError
 from paperwoob.storage import WoobPaths
+from paperwoob.vault import Vault
 
 FROZEN = "frozen"
 
@@ -268,6 +276,8 @@ class UpdateReport:
     #: ``(module, installed, offered, policy)`` left for a human (notify, off, frozen).
     pending: list[tuple[str, str, str, str]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    #: ``{account: reasons}`` of the accounts moved to ``config_review`` (WM-34).
+    reviews: dict[str, list[str]] = field(default_factory=dict)
     skipped: bool = False
 
 
@@ -279,6 +289,7 @@ def update_modules(
     honour_policies: bool,
     client: RepositoryClient | None = None,
     verifier: SignatureVerifier | None = None,
+    vault: Vault | None = None,
 ) -> UpdateReport:
     """Refresh the repositories, then update installed modules.
 
@@ -320,11 +331,19 @@ def update_modules(
             )
             continue
         try:
-            report.updated.extend(
-                install_module(
-                    session, settings, module.name, actor=actor, client=client, verifier=checker
-                )
+            results = install_module(
+                session, settings, module.name, actor=actor, client=client, verifier=checker
             )
         except (ModuleInstallError, RepositoryError, SignatureError) as exc:
             report.errors.append(f"{module.name}: {exc}")
+            continue
+        report.updated.extend(results)
+        if vault is not None:
+            for name in dict.fromkeys(result.name for result in results):
+                try:
+                    review = review_parameters(session, settings, vault, name, actor=actor)
+                except (ProviderError, ModuleTamperedError, ModulesBusyError) as exc:
+                    report.errors.append(f"{name}: parameters could not be read ({exc})")
+                    continue
+                report.reviews.update(review.accounts)
     return report

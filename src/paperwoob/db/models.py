@@ -374,6 +374,9 @@ class Module(Base):
     #: ``{relative path: sha256}`` of every installed file (WM-26).
     integrity_manifest: Mapped[dict[str, Any] | None]
     previous_version_archive: Mapped[str | None] = mapped_column(String(500))
+    #: Parameters declared by the installed version (WM-34), read in a worker:
+    #: ``{key: {kind, required, masked, choices}}``.
+    config_fields: Mapped[dict[str, Any] | None]
 
 
 class ModuleEvent(Base):

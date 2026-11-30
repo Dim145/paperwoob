@@ -7,7 +7,7 @@ import argparse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from paperwoob.cli_commands import CliError, context, out
+from paperwoob.cli_commands import CliError, Context, context, out
 from paperwoob.config import Settings
 from paperwoob.db.models import Module
 from paperwoob.enums import ModuleUpdatePolicy
@@ -19,7 +19,7 @@ from paperwoob.modules.catalogue import (
     refresh_repository,
 )
 from paperwoob.modules.installer import InstallResult, install_module
-from paperwoob.modules.integrity import verify_installed
+from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, verify_installed
 from paperwoob.modules.management import (
     effective_policy,
     remove_module,
@@ -28,6 +28,8 @@ from paperwoob.modules.management import (
     set_update_policy,
     update_modules,
 )
+from paperwoob.modules.parameters import review_parameters
+from paperwoob.providers.base import ProviderError
 
 CLI_ACTOR = "cli"
 DOCUMENT_CAPABILITY = "CapDocument"
@@ -82,9 +84,22 @@ def cmd_module_install(args: argparse.Namespace) -> int:
         if args.module not in offers(session):
             _refresh_official(session, ctx.settings)
         results = install_module(session, ctx.settings, args.module, actor=CLI_ACTOR)
-    for result in results:
-        _print_result(result)
+        for result in results:
+            _print_result(result)
+        _review(session, ctx, [result.name for result in results])
     return 0
+
+
+def _review(session: Session, ctx: Context, names: list[str]) -> None:
+    """WM-34: flag the accounts whose configuration may no longer fit."""
+    for name in dict.fromkeys(names):
+        try:
+            review = review_parameters(session, ctx.settings, ctx.vault, name, actor=CLI_ACTOR)
+        except (ProviderError, ModuleTamperedError, ModulesBusyError) as exc:
+            out(f"warning: parameters of {name} could not be read ({exc})")
+            continue
+        for account, reasons in review.accounts.items():
+            out(f"review account {account}: {'; '.join(reasons)}")
 
 
 def _print_result(result: InstallResult) -> None:
@@ -97,8 +112,9 @@ def _print_result(result: InstallResult) -> None:
 def cmd_module_update(_args: argparse.Namespace) -> int:
     with context() as ctx, Session(ctx.engine) as session:
         report = update_modules(session, ctx.settings, actor=CLI_ACTOR, honour_policies=False)
-    for result in report.updated:
-        _print_result(result)
+        for result in report.updated:
+            _print_result(result)
+        _review(session, ctx, [result.name for result in report.updated])
     for name, installed, offered, policy in report.pending:
         out(f"not updated: {name} {installed} -> {offered} ({policy})")
     for error in report.errors:
@@ -120,6 +136,7 @@ def cmd_module_policy(args: argparse.Namespace) -> int:
 def cmd_module_rollback(args: argparse.Namespace) -> int:
     with context() as ctx, Session(ctx.engine) as session:
         _print_result(rollback_module(session, ctx.settings, args.module, actor=CLI_ACTOR))
+        _review(session, ctx, [args.module])
     out(f"{args.module} is now frozen: `module policy {args.module} inherit` to resume updates")
     return 0
 
@@ -127,6 +144,7 @@ def cmd_module_rollback(args: argparse.Namespace) -> int:
 def cmd_module_restore(args: argparse.Namespace) -> int:
     with context() as ctx, Session(ctx.engine) as session:
         _print_result(restore_module(session, ctx.settings, args.module, actor=CLI_ACTOR))
+        _review(session, ctx, [args.module])
     return 0
 
 

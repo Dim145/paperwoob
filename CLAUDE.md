@@ -83,7 +83,7 @@ design tokens).
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
-| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (steps 1–4 done 2026-11-30) |
+| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (steps 1–5 done 2026-11-30) |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
@@ -165,8 +165,11 @@ The maintainer asked for one step at a time, with a pause after each.
    `modules/integrity.py`; CLI `paperwoob module
    update|policy|rollback|restore|remove|verify`. Checked in the hardened
    image with `PAPERWOOB_WORKER_SANDBOX=required` (confined `gpgv`).
-5. Parameter evolution (WM-34): compare declared fields before/after an
-   update in a worker; accounts move to `config_review`.
+5. **Done (2026-11-30).** Parameter evolution (WM-34): compare declared
+   fields before/after an update in a worker; accounts move to
+   `config_review`. `modules/parameters.py` (migration 0004:
+   `modules.config_fields`); run by the CLI after install, update,
+   rollback and restore, and by `update_modules(vault=...)` (J5 scheduler).
 6. Diagnostics mode (section 4.7), re-authenticated, one-time archive.
 7. Modules page per Figma 8:114; third-party/unsigned repositories behind
    their flags and re-authentication (WM-12, WM-13).
@@ -219,6 +222,11 @@ setting. The existing `PAPERWOOB_WOOB_UPDATE_POLICY` and
   (e.g. `woob_modules/__init__.py`) refuses every worker. A tampered module
   stays refused until restored, reinstalled or removed, even if its files
   come back. Checked before each worker start and at server startup.
+- Parameter review (WM-34) compares keys only (kind, required, secrecy,
+  choices), never values: an account is flagged when a new required
+  parameter is missing, or a parameter it sets was removed or changed.
+  Synchronisations are not blocked (the module's own validation still runs
+  in the worker); editing the account clears the review, as before.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

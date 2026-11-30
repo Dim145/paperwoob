@@ -52,6 +52,13 @@ uses [Semantic Versioning](https://semver.org/).
   fallback to two renames) and happen under a lock that integrity checks
   share, so a worker never starts on a half-updated module.
 - `gpgv` is confined like the workers (limits, Landlock, no network).
+- Parameter evolution (WM-34): after an installation, update, rollback or
+  restoration, the parameters the module declares are read in a confined
+  worker (migration 0004 stores them) and compared with the previous
+  version's; accounts whose configuration may no longer fit (new required
+  parameter they lack, a parameter they set removed or changed in type,
+  secrecy or choices) move to “Configuration to review” with the reasons,
+  and an audit event.
 
 ### Added — J3 (web interface and its security base)
 
