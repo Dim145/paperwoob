@@ -25,6 +25,10 @@ uses [Semantic Versioning](https://semver.org/).
   output of the hardened deployment.
 - OWASP ZAP baseline scan of the hardened container, public pages then the
   whole interface as administrator, in CI (`scripts/zap-baseline.sh`).
+- Documentation: README with screenshots and FAQ, configuration reference,
+  API guide, hardening guide (reverse proxy, authenticating proxy, egress
+  proxy, notifications, updates), NAS guides (Synology, Unraid, TrueNAS
+  SCALE), tested modules, acceptance checklist, release verification.
 - Interface tests in a real browser (Playwright, Chromium; spec 12.1):
   setup wizard, account creation and synchronisation, the 2FA window,
   module pages, phone layout and dark theme. New development dependency:

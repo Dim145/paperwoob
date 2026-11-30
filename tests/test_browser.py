@@ -31,6 +31,7 @@ from conftest import FAKE_MODULES
 from fake_paperless import FakePaperless
 from paperwoob.accounts import AccountService
 from paperwoob.config import Settings
+from paperwoob.db.models import Account
 from paperwoob.enums import AccountStatus
 from paperwoob.sync.runner import SyncRunner
 from paperwoob.vault import Vault
@@ -228,4 +229,56 @@ def test_phone_layout_and_dark_theme(chromium: Any, live: Live) -> None:
         assert overflow <= 0, f"{path} scrolls sideways ({overflow}px): {wide}"
     background = page.evaluate("getComputedStyle(document.body).backgroundColor")
     assert background != "rgb(242, 244, 241)"  # the light "paper" colour
+    context.close()
+
+
+@pytest.mark.skipif(
+    not os.environ.get("PAPERWOOB_SCREENSHOTS"), reason="set PAPERWOOB_SCREENSHOTS to a directory"
+)
+def test_screenshots_for_the_readme(
+    chromium: Any, live: Live, web_engine: Engine, web_settings: Settings, fake_login: str
+) -> None:
+    """Not a check: writes the README screenshots (light theme, 1280 by 800)."""
+    target = Path(os.environ["PAPERWOOB_SCREENSHOTS"])
+    target.mkdir(parents=True, exist_ok=True)
+    context = chromium.new_context(
+        base_url=live.url, viewport={"width": 1280, "height": 800}, color_scheme="light"
+    )
+    page = context.new_page()
+    _set_up(page, live)
+    with Session(web_engine) as db:
+        service = AccountService(db, Vault(web_settings.secret_keys))
+        phone = service.create(
+            "Phone operator",
+            "paperwoob_fake",
+            {"login": fake_login, "password": "pw-" + fake_login, "subscriptions": "2"},
+        )
+        payroll = service.create(
+            "Payroll",
+            "paperwoob_fake",
+            {"login": fake_login + "p", "password": f"pw-{fake_login}p", "scenario": "otp"},
+        )
+        db.commit()
+        phone_id, payroll_id = phone.id, payroll.id
+    live.runner.submit("Phone operator")
+    assert live.runner.wait_idle(60)
+    with Session(web_engine) as db:
+        stored = db.get(Account, payroll_id)
+        assert stored is not None
+        stored.status = AccountStatus.LOGIN_REQUIRED
+        db.commit()
+    shots = {
+        "dashboard": "/",
+        "account": f"/accounts/{phone_id}",
+        "modules": "/modules",
+        "settings": "/settings",
+        "security": "/security",
+    }
+    for name, path in shots.items():
+        page.goto(path)
+        page.screenshot(path=str(target / f"{name}.png"))
+    page.goto(f"/accounts/{payroll_id}")
+    page.get_by_role("button", name="Log in").first.click()
+    page.get_by_role("dialog").get_by_label("Code received by SMS").wait_for(timeout=30_000)
+    page.screenshot(path=str(target / "login.png"))
     context.close()

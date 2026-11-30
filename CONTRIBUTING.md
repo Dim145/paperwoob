@@ -39,15 +39,6 @@ uv run playwright install chromium
 uv run pytest tests/test_browser.py
 ```
 
-Security checks of the image (Docker needed):
-
-```bash
-docker build -t paperwoob:dev .
-scripts/check-image.sh paperwoob:dev    # no shell, no setuid, gpgv, user
-scripts/hardened-run.sh paperwoob:dev   # reference Compose file
-scripts/e2e-paperless.sh paperwoob:dev  # against a real Paperless-ngx
-scripts/zap-baseline.sh paperwoob:dev   # OWASP ZAP baseline
-```
 
 Run the service locally:
 
@@ -85,6 +76,7 @@ docker build -t paperwoob:dev .
 scripts/check-image.sh paperwoob:dev      # no shell, no setuid, gpgv, user…
 scripts/hardened-run.sh paperwoob:dev     # reference Compose file, read-only, no capability
 scripts/e2e-paperless.sh paperwoob:dev    # real Paperless-ngx, least-privileged user
+scripts/zap-baseline.sh paperwoob:dev     # OWASP ZAP baseline, public then as administrator
 ```
 
 ## Database migrations
@@ -115,3 +107,18 @@ not import application types (they are frozen snapshots).
 paperwoob depends on woob modules, which are scrapers and break when websites
 change. Use the "Broken module" issue template, and never paste personal data:
 paperwoob can generate a sanitized bug report from the module page.
+
+## Releasing
+
+Maintainers only. Version tags `vX.Y.Z` must be protected by a tag ruleset
+(only maintainers create them, nobody moves or deletes them), and the
+`release` environment can require an approval.
+
+1. Set `__version__` in `src/paperwoob/__init__.py` and move the
+   `[Unreleased]` entries of `CHANGELOG.md` under `## [X.Y.Z] - date`.
+2. Review [docs/security-checklist.md](docs/security-checklist.md) (ES-62)
+   and the manual part of [docs/acceptance.md](docs/acceptance.md).
+3. Push a signed tag `vX.Y.Z`. The release workflow runs the whole CI on it,
+   then publishes the signed multi-architecture image with its SBOM and
+   provenance, and the GitHub release with the notes and the image size.
+

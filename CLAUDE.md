@@ -512,6 +512,12 @@ delegation of the maintainer (2026-11-30):
   installed); any console error (CSP violations included) or HTTP error of a
   page or resource fails a test. Skipped without Chromium, required in CI
   (`PAPERWOOB_BROWSER_TESTS=required`, dedicated job).
+- README screenshots are produced by `tests/test_browser.py`
+  (`PAPERWOOB_SCREENSHOTS=docs/screenshots`), so they follow the interface.
+- NAS guides follow each platform's documentation and say they were not
+  checked on real hardware; the tested-modules page only claims what was
+  done (installations of `bouygues`, `payfit`, `ameli`); real accounts are
+  the maintainer's part of the acceptance checklist.
 - They found two interface bugs, fixed: the menu made every page scroll
   sideways on a phone (EF-67), and modules without an icon showed a broken
   image (a transparent pixel is served instead; unknown modules stay 404).
@@ -533,11 +539,12 @@ Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
    layout. `tests/test_browser.py`.
 4. Translations: a test that catches untranslated template text; review of
    the French wording.
-5. Documentation: README (presentation, screenshots, installation,
-   configuration, 2FA FAQ, security summary), configuration reference, API
-   guide, hardening (reverse proxy, egress proxy, backups and key), NAS
-   guides (Synology, Unraid, TrueNAS), tested modules, acceptance checklist
-   for the maintainer (criterion 3), release verification.
+5. **Done (2026-11-30).** Documentation: README (presentation,
+   screenshots, installation, configuration, 2FA FAQ, security summary),
+   configuration reference, API guide, hardening (reverse proxy, egress
+   proxy, backups and key), NAS guides (Synology, Unraid, TrueNAS), tested
+   modules, acceptance checklist for the maintainer (criterion 3), release
+   verification. `docs/`.
 6. Release engineering: release workflow (multi-arch, SBOM, provenance,
    cosign keyless signature, GitHub release with image size), weekly
    rebuild and scan, version 1.0.0 and changelog.

@@ -5,8 +5,6 @@ already the most restrictive configuration Docker allows without extra
 tooling, and it is exercised by CI on every change. This guide explains each
 option and the decisions you still have to make.
 
-> Sections marked *(planned)* describe features of later milestones.
-
 ## Container options
 
 | Option | Why |
@@ -53,6 +51,43 @@ process in the container holds the environment containing the master key
   `PAPERWOOB_TRUSTED_PROXIES` so that `X-Forwarded-*` headers are honoured
   (they are ignored from any other address). With the local login, TOTP is
   then mandatory (ES-53): the setup wizard asks for it.
+- Never expose paperwoob on the Internet without a VPN or an authenticating
+  proxy in front of it: it holds the keys to your customer accounts.
+
+### Behind a reverse proxy
+
+Example with Caddy on the same Docker network (`proxy`), paperwoob reachable
+as `https://paperwoob.home.lan`:
+
+```caddyfile
+paperwoob.home.lan {
+	tls internal          # or your own certificate
+	reverse_proxy paperwoob:8080
+}
+```
+
+```yaml
+services:
+  paperwoob:
+    # ... the reference service, without "ports:"
+    environment:
+      PAPERWOOB_BASE_URL: https://paperwoob.home.lan
+      PAPERWOOB_ALLOWED_HOSTS: paperwoob.home.lan
+      PAPERWOOB_TRUSTED_PROXIES: 172.30.0.0/24   # the proxy network
+    networks: [paperless, proxy]
+```
+
+paperwoob then sees the client's address and HTTPS from the proxy's
+headers: cookies get the `Secure` flag and the `__Host-` prefix, and HSTS is
+sent. Give the proxy network a fixed subnet so that the trusted range stays
+exact.
+
+With an authenticating proxy (Authelia, Authentik, oauth2-proxy…), set
+`PAPERWOOB_AUTH_MODE=proxy`: paperwoob reads the user from
+`PAPERWOOB_PROXY_USER_HEADER` (`Remote-User` by default), only from the
+trusted proxies, and leaves the password, the second factor and the
+re-authentication to the proxy. A request carrying the header from any other
+address is refused and audited.
 
 ## Paperless user with minimal permissions (ES-31)
 
@@ -71,9 +106,10 @@ Never give paperwoob the token of an administrator. In Paperless-ngx 3.x:
 3. Log in once as `paperwoob` (or use the API) to create its API token, and
    give that token to paperwoob (`PAPERWOOB_PAPERLESS_TOKEN` or
    `paperless configure`).
-4. Run `paperless check`: it lists missing permissions and warns permanently
-   if the token has administration rights (checked again every day from
-   milestone J5).
+4. Check the connection in **Settings → Paperless** (or `paperless check`
+   from the command line): it lists missing permissions and warns
+   permanently if the token has administration rights. paperwoob checks it
+   again every day.
 
 **Who sees the imported documents?** Paperless gives every document to the
 user who uploaded it: the `paperwoob` user. Superusers see everything; other
@@ -106,7 +142,61 @@ refuses to run workers without Landlock; `off` is discouraged.
 ## Egress proxy
 
 Workers need Internet access to reach the websites. To restrict it further,
-route the traffic through an allow-list proxy (for example Squid or
-Tinyproxy) and set `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`: workers inherit
-them and their ports are added to the Landlock allow-list. A complete example
-will be added with the documentation milestone.
+route the traffic through an allow-list proxy and set `HTTP_PROXY`,
+`HTTPS_PROXY` and `NO_PROXY`: workers inherit them, their ports are added to
+the Landlock allow-list, and the woob repository and the notifications use
+them too. Paperless is always reached directly.
+
+Example with Squid, allowing only the woob repository and the websites of
+your accounts:
+
+```
+# squid.conf
+acl allowed dstdomain .woob.tech .bouyguestelecom.fr .payfit.com
+acl SSL_ports port 443
+acl CONNECT method CONNECT
+http_access deny CONNECT !SSL_ports
+http_access allow allowed
+http_access deny all
+http_port 3128
+```
+
+```yaml
+services:
+  egress:
+    image: ubuntu/squid   # pin it by digest
+    volumes: ["./squid.conf:/etc/squid/squid.conf:ro"]
+    networks: [egress, outside]
+  paperwoob:
+    environment:
+      HTTP_PROXY: http://egress:3128
+      HTTPS_PROXY: http://egress:3128
+      NO_PROXY: webserver,localhost
+    networks: [paperless, egress]   # no direct route to the Internet
+networks:
+  egress:
+    internal: true
+  outside: {}
+```
+
+A blocked domain makes the synchronisation fail as "website unavailable".
+Some modules call several domains (authentication, content delivery): the
+diagnostic mode with its HTTP capture lists every request a module makes, so
+you can complete the allow-list as you add accounts.
+
+## Notifications
+
+Notification addresses hold tokens: set them in `PAPERWOOB_APPRISE_URLS`
+(or its `_FILE` variant) or in the settings, where they are stored
+encrypted and never shown again. Notifications only carry the account name,
+the event, counts and a link; never the content of the documents nor the
+messages of the websites.
+
+## Updates
+
+- Pin the image by digest in your Compose file and update it on purpose;
+  each release is signed and comes with an SBOM and a provenance attestation
+  ([verification](verify.md)).
+- woob modules update themselves by default, signed and integrity-checked;
+  set `PAPERWOOB_WOOB_UPDATE_POLICY=notify` to approve each update, or freeze
+  a module from its page.
