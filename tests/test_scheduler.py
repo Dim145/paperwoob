@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, func, insert, select
 from sqlalchemy.orm import Session
 
 from paperwoob import settings_store
@@ -140,7 +140,7 @@ def test_purge_applies_the_retention_periods(engine: Engine, settings: Settings)
         db.commit()
         assert purge(db, settings) == (1, 1)
         assert db.scalar(select(AuditLog.event).where(AuditLog.event == "recent"))
-        assert len(db.scalars(select(Run)).all()) == 1
+        assert db.scalar(select(func.count()).select_from(Run)) == 1
 
 
 def test_daily_maintenance_runs_offline_when_updates_are_off(
