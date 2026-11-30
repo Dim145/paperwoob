@@ -89,6 +89,19 @@ csp="$(curl -fsS -D - -o /dev/null -H 'Host: paperwoob.home.lan' "http://127.0.0
 grep -q "script-src 'self'" <<<"$csp" || fail "CSP header missing"
 pass "security headers present"
 
+# J5: the scheduler runs in the hardened container, and the API wants a token.
+# (Logs read into a variable: `grep -q` closing the pipe early would make
+# `compose logs` fail under pipefail.)
+for _ in $(seq 1 15); do
+  logs="$(compose logs --no-color paperwoob 2>&1)"
+  grep -q "scheduler started" <<<"$logs" && break
+  sleep 1
+done
+grep -q "scheduler started" <<<"$logs" || fail "the scheduler did not start"
+api="$(curl -s -w ' %{http_code}' -X POST -H 'Host: paperwoob.home.lan' "http://127.0.0.1:$port/api/v1/sync")"
+[[ "$api" == '{"error":"unauthorized"} 401' ]] || fail "API without a token answered: $api"
+pass "scheduler started; the API refuses requests without a token"
+
 # Effective hardening of the running container.
 inspect() { docker inspect --format "$1" "$cid"; }
 [[ "$(inspect '{{.HostConfig.ReadonlyRootfs}}')" == "true" ]] || fail "rootfs is not read-only"

@@ -25,7 +25,7 @@ import re
 import sys
 import threading
 from collections.abc import Iterable
-from typing import Final
+from typing import Any, Final
 
 MASK: Final = "[REDACTED]"
 
@@ -146,10 +146,20 @@ def redact(text: str, extra_secrets: Iterable[str] = ()) -> str:
 
 
 class RedactingFormatter(logging.Formatter):
-    """A formatter that masks secrets in the final rendered record."""
+    """A formatter that masks secrets in the message, the exception and the
+    stack of each record. The prefix (time, level, logger name) is left
+    alone: ``paperwoob.auth.install: No administrator`` would otherwise read
+    as a sensitive ``key: value`` pair and lose its first word."""
 
-    def format(self, record: logging.LogRecord) -> str:
-        return redact(super().format(record))
+    def formatMessage(self, record: logging.LogRecord) -> str:  # noqa: N802 - logging API
+        record.message = redact(record.message)
+        return super().formatMessage(record)
+
+    def formatException(self, ei: Any) -> str:  # noqa: N802 - logging API
+        return redact(super().formatException(ei))
+
+    def formatStack(self, stack_info: str) -> str:  # noqa: N802 - logging API
+        return redact(super().formatStack(stack_info))
 
 
 class HealthcheckAccessFilter(logging.Filter):

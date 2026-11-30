@@ -166,3 +166,21 @@ def test_a_sensitive_pair_inside_a_harmless_value_is_masked() -> None:
     assert redact("DEBUG woob: password=hunter22") == f"DEBUG woob: password={MASK}"
     # Bounded nesting: hostile input cannot exhaust the stack.
     assert redact("a:" * 3000 + "x")
+
+
+def test_formatter_leaves_the_logger_name_alone() -> None:
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(RedactingFormatter("%(name)s: %(message)s"))
+    logger = logging.getLogger("paperwoob.auth.install")
+    logger.addHandler(handler)
+    logger.propagate = False
+    try:
+        logger.warning("No administrator yet")
+        logger.warning("password: %s", "hunter2-secret")
+        logger.warning("stack", stack_info=True)
+    finally:
+        logger.removeHandler(handler)
+    lines = stream.getvalue()
+    assert "paperwoob.auth.install: No administrator yet" in lines
+    assert "hunter2-secret" not in lines and f"password: {MASK}" in lines
