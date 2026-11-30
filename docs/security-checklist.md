@@ -5,7 +5,7 @@ requirement (ES-62). It is reviewed before each minor release and its result is
 copied into the release notes. Status values: **done**, **partial** (what is
 missing is stated), **planned** (milestone).
 
-Last review: milestone J6, 2026-11-30 (before the first release).
+Last review: milestone J6, 2026-11-30, for release 1.0.0.
 
 ## Secrets and encryption
 
@@ -83,16 +83,16 @@ Last review: milestone J6, 2026-11-30 (before the first release).
 | PK-02 | Locked dependencies with hashes, minimal set, module dependencies in the image | done | `uv.lock` (hashes, 7-day cooldown), each runtime dependency justified in `pyproject.toml` and its commit; `python-jose` replaced by a minimal verification-free reader for `bouygues`; tested modules in `docs/modules.md` |
 | PK-03 | Checks on every pull request | done | `ci.yml`: ruff, mypy, pytest (3.12, 3.13), browser tests, bandit, pip-audit, gitleaks, hadolint, image build + Trivy (fixable HIGH/CRITICAL fail) on amd64 and arm64, no shell/setuid, hardened run, e2e with Paperless-ngx, ZAP; `codeql.yml` |
 | PK-04 | SBOM attested, provenance, cosign keyless, GitHub release with changelog and size | done | `release.yml`: BuildKit SBOM and provenance, GitHub provenance and SBOM attestations (`actions/attest`), `cosign sign`, then the same verifications as `docs/verify.md`, `gh release create`; `docs/verify.md` |
-| PK-05 | Actions pinned by SHA, minimal permissions, nothing for forks, publication on protected tags | done | Every action pinned by full SHA (checked against the GitHub API), build tools (binfmt, BuildKit, SBOM scanner) by digest; `release.yml` and `weekly.yml` default to no permission, `ci.yml` and `codeql.yml` to `contents: read`; no `pull_request_target`, fork pull requests get no secret; only `GITHUB_TOKEN` is used; publication only from `v*` tags (tag ruleset and `release` environment to create with the repository) |
+| PK-05 | Actions pinned by SHA, minimal permissions, nothing for forks, publication on protected tags | done | Every action pinned by full SHA (checked against the GitHub API), build tools (binfmt, BuildKit, SBOM scanner) by digest; `release.yml` and `weekly.yml` default to no permission, `ci.yml` and `codeql.yml` to `contents: read`; no `pull_request_target`, fork pull requests get no secret; only `GITHUB_TOKEN` is used; publication only from `v*` tags: a ruleset lets only administrators create, move or delete them, and the `release` environment only accepts `v*` tags; Actions' default token is read-only |
 | PK-06 | Weekly updates and rebuilds | done | Renovate (dependencies, actions, base image digests, woob; 7-day cooldown); `weekly.yml` rescans the latest release and opens an issue asking for a patch release |
-| PK-07 | Repository hygiene | done | README, CONTRIBUTING, SECURITY, CHANGELOG, LICENSE, threat model, hardening guide, reference Compose file, NAS guides, issue templates without personal data; branch protection and signed tags to set with the repository |
+| PK-07 | Repository hygiene | done | README, CONTRIBUTING, SECURITY, CHANGELOG, LICENSE, threat model, hardening guide, reference Compose file, NAS guides, issue templates without personal data; `main` cannot be deleted or force-pushed (ruleset); release tags are annotated (signed tags once the maintainer has a signing key) |
 | PK-08 | Licence | done | MIT; woob (LGPL-3.0-or-later) and its modules downloaded at run time, stated in the README |
 
 ## Security process
 
 | Id | Requirement | Status | Evidence / notes |
 |---|---|---|---|
-| ES-60 | `SECURITY.md`, private vulnerability reporting, advisories | partial | `SECURITY.md` written; enable private reporting when the GitHub repository is created |
+| ES-60 | `SECURITY.md`, private vulnerability reporting, advisories | done | `SECURITY.md`; private vulnerability reporting enabled on the repository (2026-11-30), with secret scanning, push protection and Dependabot alerts |
 | ES-61 | `docs/threat-model.md` and `docs/hardening.md` | done | Kept up to date at each milestone |
 | ES-62 | This checklist reviewed before each minor release | done | This file |
 

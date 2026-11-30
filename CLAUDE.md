@@ -86,7 +86,7 @@ design tokens).
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), reviewed |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | **done** (2026-11-30), reviewed |
-| J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | **done** (2026-11-30), reviewed; publication left to the maintainer |
+| J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | **done** (2026-11-30), reviewed; **1.0.0 published** (2026-11-30) |
 
 ## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
 
@@ -104,7 +104,7 @@ design tokens).
 |---|---|---|---|
 | CT-03 `rotate-key` command | J1 | Needs the vault | yes — delivered in J1 |
 | CT-10 reaping of child processes | J1 | No child process before the workers | yes — delivered in J1 |
-| ES-60 private vulnerability reporting | GitHub repo creation | Repository settings, not code | yes (2026-11-29) |
+| ES-60 private vulnerability reporting | GitHub repo creation | Repository settings, not code | yes — enabled at publication (2026-11-30) |
 
 ## Decisions taken during J1 (confirmed by the maintainer on 2026-11-29)
 
@@ -564,14 +564,10 @@ Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
    Release engineering: release workflow (multi-arch, SBOM, provenance,
    cosign keyless signature, GitHub release with image size), weekly
    rebuild and scan. `.github/workflows/release.yml`, `weekly.yml`.
-7. **Review done (2026-11-30)**, below. Publication: the maintainer keeps
-   it (chose on 2026-11-30 to push and configure the repository himself,
-   following CONTRIBUTING.md "Releasing"): nothing is pushed. Left for
-   him: push `main`, private vulnerability reporting, branch protection,
-   `v*` tag ruleset, `release` environment, the manual acceptance checks
-   (docs/acceptance.md, criterion 3 with real accounts), then version
-   1.0.0 and the first tag. The workflows have not run yet: the first push
-   is their first test.
+7. **Review done (2026-11-30)**, below. **Published (2026-11-30)** at the
+   maintainer's request, see "Publication" below. Left for him: the manual
+   acceptance checks (docs/acceptance.md, criterion 3 with real accounts,
+   arm64 start-up) and the NAS guides on real hardware.
 
 ## J6 end-of-milestone review (2026-11-30)
 
@@ -605,6 +601,32 @@ Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
     placeholder cached one hour; single config error for a bad
     `REQUIRE_TOTP`; API docs (503 `unavailable`, any run readable);
     checklist header and PK rows.
+
+## Publication (2026-11-30)
+
+- Pushed to `github.com/Dim145/paperwoob` (public) after a last check:
+  gitleaks on the whole history, no private path, name or e-mail address
+  in the tree, commits authored with the GitHub no-reply address.
+- Repository settings (gh): private vulnerability reporting, secret
+  scanning and push protection, Dependabot alerts (updates stay with
+  Renovate), Actions' default token read-only, rulesets "Main branch" (no
+  deletion, no force push) and "Version tags" (`refs/tags/v*`: creation,
+  update and deletion reserved to administrators), environment `release`
+  limited to `v*` tags. Wiki off, topics and description set.
+- The first CI run found one bug hidden by Docker Desktop: the hardened run
+  copied the fake modules under `umask 077`, unreadable by the container
+  user on Linux (fixed). CodeQL raised 15 `py/path-injection` alerts on
+  module names: they were all validated, but `$` accepted a final newline,
+  so every validation pattern now ends with `\Z`, and `installed_module()`
+  validates too; the alerts were then dismissed as false positives with
+  that justification (CodeQL does not model the regex guard).
+- Release 1.0.0: tag `v1.0.0` (annotated), release workflow green on its
+  first run; image `ghcr.io/dim145/paperwoob:1.0.0@sha256:bd98ef3b…256a`
+  (also `1.0` and `latest`), 85 MiB (amd64) / 84 MiB (arm64) compressed,
+  pulled anonymously (the package is public), cosign signature and GitHub
+  attestations verified from outside like `docs/verify.md`. cosign-installer
+  installs cosign 3, whose bundle format cosign 2 cannot find:
+  `docs/verify.md` now asks for cosign 3.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

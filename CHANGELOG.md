@@ -6,6 +6,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `docs/verify.md` asks for cosign 3: release signatures use Sigstore's
+  bundle format, which cosign 2 does not find.
+- The reference Compose file names the 1.0.0 image by its real digest.
+
 ## [1.0.0] - 2026-11-30
 
 First public release. paperwoob logs in to customer portals with woob

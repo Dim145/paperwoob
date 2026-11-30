@@ -17,7 +17,8 @@ tags can be moved, digests cannot.
 
 ## Signature
 
-With cosign 2.4 or later:
+With cosign 3 or later (the signatures use Sigstore's bundle format, stored
+next to the image; cosign 2 answers "no signatures found"):
 
 ```bash
 cosign verify ghcr.io/dim145/paperwoob@sha256:<digest> \

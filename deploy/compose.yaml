@@ -2,14 +2,14 @@
 # hardened end-to-end test in CI (see tests/e2e/).
 #
 # Before starting:
-#   1. Replace the image tag and digest with the release you want to run.
+#   1. Use the latest release: tag and digest from its release notes.
 #   2. mkdir -m 700 ./data && sudo chown 65532:65532 ./data
 #   3. Create ./paperwoob.env (mode 600) from paperwoob.env.example, with a key from:
 #        docker run --rm ghcr.io/dim145/paperwoob generate-key
 #   4. Adapt the environment block and the published address below.
 services:
   paperwoob:
-    image: ghcr.io/dim145/paperwoob:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    image: ghcr.io/dim145/paperwoob:1.0.0@sha256:bd98ef3b1c211c53d0715298fd8b7555cfdbfb181f477e90460f5eb172a6256a
     user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
