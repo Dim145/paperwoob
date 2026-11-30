@@ -173,8 +173,9 @@ The maintainer asked for one step at a time, with a pause after each.
 6. **Done (2026-11-30).** Diagnostics mode (section 4.7), re-authenticated,
    one-time archive. `paperwoob.diagnostics`, `SyncEngine.sync(diagnostic=
    True)`, `DiagnosticSink`; page `/accounts/<id>/diagnostic`; CLI
-   `paperwoob account diagnose`. Section 4.7 itself was not available: the
-   design below follows the plan line and WM-60, to check against the spec.
+   `paperwoob account diagnose`. Aligned with spec 4.7 on 2026-11-30 (HTTP
+   capture on explicit option, archive in `/tmp` for one hour) and WM-61
+   (bug report) added.
 7. **Done (2026-11-30).** Modules page per Figma 8:114
    (`web/routes/modules_pages.py`, `modules.html`, `module.html`):
    repository card, global policy, installed / catalogue / repositories
@@ -251,16 +252,23 @@ setting. The existing `PAPERWOOB_WOOB_UPDATE_POLICY` and
   Synchronisations are not blocked (the module's own validation still runs
   in the worker); editing the account clears the review, as before.
 - Diagnostic runs are simulations (nothing downloaded or delivered, no
-  Paperless needed) with woob DEBUG logs and woob's own HAR capture
+  Paperless needed) with woob DEBUG logs and, only on explicit option
+  (WM-60), woob's own HAR capture
   (`woob.tools.log.settings['responses_dirname']`, worker private dir).
   Capture cleaning masks known secrets in raw/URL/JSON forms, cookies,
   authorization headers and every name matching
   pass/token/secret/session/otp/pin/code/key…, and drops binary bodies;
   text bodies are kept (that is what module maintainers need), so the
   archive contains personal data — stated on the page and in its README.
-  Archives live in memory only (2 at most, 15 minutes, one download);
-  starting and downloading need a re-authentication and are audited. DEBUG
-  lines never reach the service log or the stored run log.
+  Archives are files in a private `/tmp` directory (2 at most), deleted at
+  download or after one hour (WM-60); starting and downloading need a
+  re-authentication and are audited. DEBUG lines never reach the service log
+  or the stored run log.
+- Bug reports (WM-61): for module errors, the run keeps the exception type
+  and a traceback reduced to frame locations and source lines (paths
+  shortened, every exception message dropped); the account page links to a
+  read-only report and to woob's tracker (URL from woob's package
+  metadata). Migration 0005 (`runs.bug_report`).
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import platform
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final
 
@@ -26,6 +27,7 @@ from paperwoob.classification import (
     validate_template,
 )
 from paperwoob.db.models import Account, Document, Run, Subscription, TypeMapping
+from paperwoob.diagnostics import WOOB_TRACKER, render_bug_report
 from paperwoob.enums import AccountStatus, DocumentStatus, InitialImportMode, RunMode
 from paperwoob.logging_setup import registry
 from paperwoob.messages import N_
@@ -373,6 +375,8 @@ def _detail_page(
         ask_fields=service.ask_fields(account),
         queued=ctx.services.runner.is_queued(account.name) if ctx.services.runner else False,
         attention=account.status in ATTENTION,
+        bug_report=account.status is AccountStatus.MODULE_ERROR
+        and _bug_report_run(ctx, account) is not None,
         messages=MESSAGES,
         system_tag=settings_store.system_tag(ctx.db),
         year_tag=settings_store.year_tag(ctx.db),
@@ -706,9 +710,21 @@ def start_diagnostic(ctx: CtxDep, account_id: int) -> Response:
     if asked is None:
         return ctx.redirect(page)
     runner = ctx.services.runner
-    if runner is None or runner.submit(account.name, asked_secrets=asked, diagnostic=True) is None:
+    capture = ctx.form.bool("capture_http")
+    submitted = (
+        runner.submit(account.name, asked_secrets=asked, diagnostic=True, capture_http=capture)
+        if runner
+        else None
+    )
+    if submitted is None:
         return ctx.redirect(f"/accounts/{account.id}?msg=already_running")
-    audit.record(ctx.db, "account.diagnostic_started", actor=ctx.actor, target=account.name)
+    audit.record(
+        ctx.db,
+        "account.diagnostic_started",
+        actor=ctx.actor,
+        target=account.name,
+        details={"capture_http": capture},
+    )
     ctx.db.commit()
     return ctx.redirect(page + "?msg=diagnostic_started")
 
@@ -740,6 +756,31 @@ def download_diagnostic(ctx: CtxDep, account_id: int) -> Response:
             "Cache-Control": "no-store",
         },
     )
+
+
+# --------------------------------------------------------------------------- bug report (WM-61)
+
+
+@router.get("/{account_id}/bug-report")
+def bug_report(ctx: CtxDep, account_id: int) -> Response:
+    require_user(ctx)
+    account = _account(ctx, account_id)
+    run = _bug_report_run(ctx, account)
+    if run is None or not run.bug_report:
+        return ctx.redirect(f"/accounts/{account.id}")
+    text = render_bug_report(
+        module=account.module, details=run.bug_report, python=platform.python_version()
+    )
+    return ctx.render(
+        "accounts/bug_report.html", account=account, report=text, run=run, tracker=WOOB_TRACKER
+    )
+
+
+def _bug_report_run(ctx: Ctx, account: Account) -> Run | None:
+    runs = ctx.db.scalars(
+        select(Run).where(Run.account_id == account.id).order_by(Run.id.desc()).limit(20)
+    )
+    return next((run for run in runs if run.bug_report), None)
 
 
 @router.get("/{account_id}/delete")

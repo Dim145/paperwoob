@@ -408,6 +408,7 @@ def cmd_account_diagnose(args: argparse.Namespace) -> int:
                 ).sync(
                     args.name,
                     diagnostic=True,
+                    capture_http=args.capture_http,
                     interaction_handler=None if args.non_interactive else interaction_prompt,
                     asked_secrets=asked,
                 )
@@ -424,7 +425,10 @@ def cmd_account_diagnose(args: argparse.Namespace) -> int:
         output.unlink(missing_ok=True)
         raise
     out(f"Run #{report.run_id}: {report.status.value}; archive written to {output}")
-    out("It contains personal data shown by the website: read it before sharing it.")
+    out(
+        "It may contain personal data and session tokens: read it before sharing it, "
+        "and delete it afterwards."
+    )
     return 0
 
 
@@ -505,10 +509,17 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     diagnose = account_cmds.add_parser(
         "diagnose",
         parents=[modules_dir],
-        help="simulate with woob debug logs and an HTTP capture, written to a ZIP archive",
+        help="simulate with woob debug logs (and optionally an HTTP capture) into a ZIP",
     )
     diagnose.add_argument("name")
-    diagnose.add_argument("--output", required=True, help="archive to create (mode 600)")
+    diagnose.add_argument(
+        "--output", required=True, help="archive to create (mode 600), for example under /tmp"
+    )
+    diagnose.add_argument(
+        "--capture-http",
+        action="store_true",
+        help="also record the HTTP responses (personal data and session tokens)",
+    )
     diagnose.add_argument(
         "--non-interactive", action="store_true", help="fail instead of asking for 2FA"
     )

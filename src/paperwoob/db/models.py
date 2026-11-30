@@ -248,6 +248,9 @@ class Run(Base):
     counters: Mapped[dict[str, Any]] = mapped_column(default=dict)
     #: Already masked (ES-06) before being stored.
     log: Mapped[str | None] = mapped_column(Text)
+    #: Module errors only (WM-61): versions, exception type and a traceback
+    #: without messages, for a bug report free of personal data.
+    bug_report: Mapped[dict[str, Any] | None]
 
 
 class PendingInteraction(Base):

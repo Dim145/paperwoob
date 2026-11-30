@@ -298,7 +298,7 @@ def main() -> int:
         write_frame(proto_out, Error(kind=ErrorKind.WORKER_FAILURE, message=str(exc)[:4000]))
         return 3
     _configure_logging(setup.log_level, diagnostic=setup.diagnostic)
-    if setup.diagnostic:
+    if setup.diagnostic and setup.capture_http:
         _enable_capture(work_dir)
     from paperwoob.compat import metadata as compat_metadata  # noqa: PLC0415
 

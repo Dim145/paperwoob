@@ -80,6 +80,7 @@ class SyncRunner:
         trigger: RunTrigger = RunTrigger.MANUAL,
         asked_secrets: dict[str, str] | None = None,
         diagnostic: bool = False,
+        capture_http: bool = False,
     ) -> Future[None] | None:
         """Queue a run; returns None when this account is already queued."""
         with self._lock:
@@ -90,7 +91,13 @@ class SyncRunner:
             self.diagnostics.discard(account_name)
         try:
             return self._pool.submit(
-                self._run, account_name, dry_run, trigger, dict(asked_secrets or {}), diagnostic
+                self._run,
+                account_name,
+                dry_run,
+                trigger,
+                dict(asked_secrets or {}),
+                diagnostic=diagnostic,
+                capture_http=capture_http,
             )
         except RuntimeError:  # pool shut down
             with self._lock:
@@ -103,7 +110,9 @@ class SyncRunner:
         dry_run: bool,
         trigger: RunTrigger,
         asked: dict[str, str],
+        *,
         diagnostic: bool = False,
+        capture_http: bool = False,
     ) -> None:
         try:
             with ExitStack() as stack:
@@ -115,6 +124,7 @@ class SyncRunner:
                     dry_run=dry_run,
                     asked_secrets=asked,
                     diagnostic=diagnostic,
+                    capture_http=capture_http,
                 )
                 logger.info("run #%d finished: %s", report.run_id, report.status.value)
                 if report.diagnostic_archive is not None:

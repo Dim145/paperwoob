@@ -1,11 +1,13 @@
 """Diagnostic archives (spec 4.7, WM-60).
 
-A diagnostic run logs in like a simulation, with woob's DEBUG logs and an
-HTTP capture (HAR) of the website exchanges, so that a module problem can be
-reported. The archive is built in memory and never written under ``/data``;
-the interface hands it out once, after a re-authentication.
+A diagnostic run logs in like a simulation, with woob's DEBUG logs and, on
+explicit request, an HTTP capture (HAR) of the website exchanges, so that a
+module problem can be reported. The archive is kept in ``/tmp`` (never under
+``/data``); the interface hands it out once, after a re-authentication, and
+it is deleted at download or after one hour.
 
-The capture is cleaned before it leaves the worker's private directory:
+The HTTP capture is only made on explicit request. It is cleaned before it
+leaves the worker's private directory:
 
 * known secrets (account parameters, typed secrets, session values) are
   masked, including their URL- and JSON-encoded forms;
@@ -21,12 +23,15 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import re
+import tempfile
 import threading
 import time
 import zipfile
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Final
 from urllib.parse import quote, quote_plus, urlsplit, urlunsplit
 
@@ -55,8 +60,8 @@ What it contains
   summary.json   versions, module, result of the run, sandbox report
   run.log        the run log
   worker.log     the woob DEBUG log of the worker
-  har/           the website exchanges (HTTP Archive), readable with the
-                 network panel of a browser or a HAR viewer
+  har/           only when requested: the website exchanges (HTTP Archive),
+                 readable with the network panel of a browser or a HAR viewer
 
 What was removed
   Known secrets (account parameters, typed secrets, session values),
@@ -66,11 +71,12 @@ What was removed
 
 What remains
   The text of the pages and API answers of the website: they contain
-  personal data (names, addresses, contract or customer numbers, amounts).
-  Read the archive before sharing it, and share it only with people you
-  trust, for example the maintainer of the woob module.
+  personal data (names, addresses, contract or customer numbers, amounts),
+  and session tokens may remain despite the masking (in addresses or pages).
+  Read the archive before sharing it, share it only with people you trust,
+  for example the maintainer of the woob module, and delete it afterwards.
 
-This archive could be downloaded once. paperwoob keeps no copy.
+This archive could be downloaded once. paperwoob deleted its copy.
 """
 
 
@@ -274,32 +280,55 @@ def _safe(name: str) -> str:
 
 
 class DiagnosticStore:
-    """Archives waiting for their single download, in memory only.
+    """Archives waiting for their single download (WM-60).
 
-    One archive per account, kept 15 minutes at most; at most a few archives
-    at a time (each is bounded by :data:`MAX_ARCHIVE_BYTES`).
+    Kept as files in a private directory of ``/tmp`` (tmpfs in the image),
+    never under ``/data``; deleted at download or after one hour, whichever
+    comes first. One archive per account and a few at most (each is bounded
+    by :data:`MAX_ARCHIVE_BYTES`), so the tmpfs cannot fill up.
     """
 
-    def __init__(self, ttl: float = 900.0, max_items: int = 2) -> None:
+    def __init__(self, ttl: float = 3600.0, max_items: int = 2, root: Path | None = None) -> None:
         self.ttl = ttl
         self.max_items = max_items
+        self._root = root
         self._lock = threading.Lock()
-        self._items: dict[str, tuple[float, datetime, bytes]] = {}
+        self._items: dict[str, tuple[float, datetime, Path]] = {}
+
+    def _directory(self) -> Path:
+        if self._root is None:
+            self._root = Path(tempfile.mkdtemp(prefix="pw-diagnostics-"))
+        return self._root
+
+    def _drop(self, account: str) -> None:
+        item = self._items.pop(account, None)
+        if item is not None:
+            item[2].unlink(missing_ok=True)
 
     def _purge(self) -> None:
         now = time.monotonic()
         for key in [k for k, (expires, _, _) in self._items.items() if expires <= now]:
-            del self._items[key]
+            self._drop(key)
+
+    def purge(self) -> None:
+        with self._lock:
+            self._purge()
 
     def put(self, account: str, archive: bytes) -> None:
         with self._lock:
             self._purge()
-            self._items.pop(account, None)
+            self._drop(account)
             while len(self._items) >= self.max_items:
-                oldest = min(self._items, key=lambda k: self._items[k][0])
-                del self._items[oldest]
+                self._drop(min(self._items, key=lambda k: self._items[k][0]))
+            fd, name = tempfile.mkstemp(dir=self._directory(), suffix=".zip")
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(archive)
             expires_at = datetime.now(UTC) + timedelta(seconds=self.ttl)
-            self._items[account] = (time.monotonic() + self.ttl, expires_at, archive)
+            self._items[account] = (time.monotonic() + self.ttl, expires_at, Path(name))
+        # Deleted on time even if nobody opens the page again.
+        timer = threading.Timer(self.ttl + 1, self.purge)
+        timer.daemon = True
+        timer.start()
 
     def ready(self, account: str) -> datetime | None:
         """Expiry of the archive waiting for ``account``, if any."""
@@ -309,12 +338,84 @@ class DiagnosticStore:
             return item[1] if item else None
 
     def take(self, account: str) -> bytes | None:
-        """The archive, removed at the same time (single download)."""
+        """The archive, deleted at the same time (single download)."""
         with self._lock:
             self._purge()
             item = self._items.pop(account, None)
-            return item[2] if item else None
+            if item is None:
+                return None
+            try:
+                return item[2].read_bytes()
+            except OSError:
+                return None
+            finally:
+                item[2].unlink(missing_ok=True)
 
     def discard(self, account: str) -> None:
         with self._lock:
-            self._items.pop(account, None)
+            self._drop(account)
+
+
+# --------------------------------------------------------------------------- bug report (WM-61)
+
+#: woob's issue tracker (``Bug Tracker`` URL of the woob 3.7 package metadata).
+WOOB_TRACKER: Final = "https://gitlab.com/woob/woob/-/issues"
+_FILE_LINE: Final = re.compile(r'^(\s*File ")([^"]*)(".*)$')
+_EXCEPTION_LINE: Final = re.compile(r"^([A-Za-z_][\w.]*)(?::.*)?$")
+_KEPT_LINES: Final = (
+    "Traceback (most recent call last):",
+    "During handling of the above exception, another exception occurred:",
+    "The above exception was the direct cause of the following exception:",
+)
+_MAX_TRACE_LINES: Final = 80
+
+
+def _short_path(path: str) -> str:
+    """No local layout in reports: paths from the package or module root only."""
+    for marker in ("woob_modules/", "site-packages/", "paperwoob/", "lib/python"):
+        index = path.find(marker)
+        if index != -1:
+            return path[index:]
+    return path.rsplit("/", 1)[-1]
+
+
+def bug_report_trace(lines: Iterable[str]) -> list[str]:
+    """A traceback stripped of everything that may carry personal data.
+
+    Kept: frame locations, the module's source lines (public code) and the
+    exception *types*. Dropped: exception messages, which may quote pages,
+    names or identifiers.
+    """
+    kept: list[str] = []
+    for raw in lines:
+        line = raw.rstrip()
+        if not line:
+            continue
+        frame = _FILE_LINE.match(line)
+        if frame:
+            kept.append(f"{frame.group(1)}{_short_path(frame.group(2))}{frame.group(3)}")
+        elif line.startswith(" ") or line in _KEPT_LINES:
+            kept.append(line)
+        else:
+            exception = _EXCEPTION_LINE.match(line)
+            if exception:
+                kept.append(exception.group(1))
+    return kept[-_MAX_TRACE_LINES:]
+
+
+def render_bug_report(
+    *, module: str, details: dict[str, Any], python: str, paperwoob: str = __version__
+) -> str:
+    """Markdown for woob's tracker, from what was stored at the failure."""
+    trace = "\n".join(str(line) for line in details.get("trace", []))
+    return (
+        f"### Module `{module}` fails\n\n"
+        f"- Module: {module} {details.get('module_version') or 'unknown version'}\n"
+        f"- woob: {details.get('woob') or 'unknown'}\n"
+        f"- Python: {python}\n"
+        f"- Reported through paperwoob {paperwoob}\n"
+        f"- Exception: {details.get('exception') or 'unknown'}\n\n"
+        "```\n"
+        f"{trace}\n"
+        "```\n"
+    )

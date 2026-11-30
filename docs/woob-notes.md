@@ -153,8 +153,8 @@ conversion exists, the original format is kept (EF-43 decides in J2).
   `params` for urlencoded forms), response headers (`Set-Cookie`) and bodies
   in base64. The legacy one-file-per-response layout only exists with
   `WOOB_USE_OBSOLETE_RESPONSES_DIR=1` (not set by paperwoob).
-- paperwoob sets the setting only in diagnostic workers, inside their
-  private work directory, reads the files after the worker has exited
+- paperwoob sets the setting only in diagnostic workers asked for an HTTP
+  capture (explicit option, WM-60), inside their private work directory, reads the files after the worker has exited
   (links never followed, bounded) and cleans them before building the
   archive (`paperwoob.diagnostics`).
 

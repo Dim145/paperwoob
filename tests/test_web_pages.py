@@ -574,3 +574,29 @@ def test_diagnostic_needs_reauthentication_and_is_downloaded_once(
         assert {"account.diagnostic_started", "account.diagnostic_downloaded"} <= events
         run = db.scalars(select(Run).where(Run.account_id == account_id)).one()
         assert run.mode.value == "diagnostic"
+
+
+# ---------------------------------------------------------- bug report (WM-61)
+
+
+def test_module_error_offers_a_bug_report_without_personal_data(
+    ui: Browser, web_engine: Engine, web_settings: Settings, runner: SyncRunner, fake_login: str
+) -> None:
+    with Session(web_engine) as db:
+        account = AccountService(db, Vault(web_settings.secret_keys)).create(
+            "Broken",
+            "paperwoob_fake",
+            {"login": fake_login, "password": "pw-" + fake_login, "scenario": "crash"},
+        )
+        db.commit()
+        account_id = account.id
+    assert runner.submit("Broken") is not None
+    assert runner.wait_idle(60)
+    detail = ui.get(f"/accounts/{account_id}")
+    assert "Prepare a bug report for woob" in detail.text
+    page = ui.get(f"/accounts/{account_id}/bug-report")
+    assert page.status_code == 200
+    assert "https://gitlab.com/woob/woob/-/issues" in page.text
+    assert "paperwoob_fake" in page.text and "KeyError" in page.text
+    assert fake_login not in page.text and "pw-" not in page.text
+    assert "readonly" in page.text

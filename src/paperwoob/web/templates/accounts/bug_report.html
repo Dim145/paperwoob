@@ -1,0 +1,21 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("Bug report for woob") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <a class="back-link" href="/accounts/{{ account.id }}">{{ m.icon_back() }}{{ account.name }}</a>
+  <h1 class="t-title">{{ _("Bug report for woob") }}</h1>
+  <p class="t-summary">{{ _("The module {module} failed during run #{run}. This report gives the versions, the type of the error and where it happened in the code, without the error messages: no personal data and no secret.", module=account.module, run=run.id) }}</p>
+</div>
+<div class="card"><div class="card-body form">
+  <div class="field">
+    <label for="report">{{ _("Report (read it before copying it)") }}</label>
+    <textarea id="report" class="mono" rows="18" readonly>{{ report }}</textarea>
+  </div>
+  <p class="t-small t-muted">{{ _("Search woob's tracker first: the problem may already be reported, or fixed by an update of the module.") }}</p>
+  <div class="actions">
+    <a class="btn" href="{{ tracker }}" rel="noopener noreferrer" target="_blank">{{ _("Open woob's issue tracker") }}</a>
+    <a class="btn btn-secondary" href="/accounts/{{ account.id }}">{{ _("Back to the account") }}</a>
+  </div>
+</div></div>
+{% endblock %}

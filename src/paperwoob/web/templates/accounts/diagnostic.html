@@ -5,15 +5,15 @@
 <div class="page-head">
   <a class="back-link" href="/accounts/{{ account.id }}">{{ m.icon_back() }}{{ account.name }}</a>
   <h1 class="t-title">{{ _("Diagnostic of {name}", name=account.name) }}</h1>
-  <p class="t-summary">{{ _("A diagnostic logs in like a simulation, records the detailed logs of the module and the exchanges with the website, and gives you an archive to send to the maintainer of the module. Nothing is downloaded or sent to Paperless.") }}</p>
+  <p class="t-summary">{{ _("A diagnostic logs in like a simulation, records the detailed logs of the module and, if you ask for it, the exchanges with the website, and gives you an archive to send to the maintainer of the module. Nothing is downloaded or sent to Paperless.") }}</p>
 </div>
 {{ m.flash(message, messages) }}
 <div class="alert alert-attention" role="note">
-  <p>{{ _("Passwords, cookies and tokens are masked, but the archive contains the pages of the website, with your personal data (name, address, customer numbers). Read it before sharing it.") }}</p>
+  <p>{{ _("The archive contains personal data and may contain session tokens: anyone who gets it could read your documents or use your session on the website. Passwords, cookies and known tokens are masked, but read it before sharing it, and delete it afterwards.") }}</p>
 </div>
 <div class="card"><div class="card-body">
   {% if ready %}
-  <p>{{ _("An archive is ready. It can be downloaded once, until {when}; paperwoob keeps no copy.", when=t.time_of(ready)) }}</p>
+  <p>{{ _("An archive is ready. It can be downloaded once, until {when}; it is deleted at download or at that time.", when=t.time_of(ready)) }}</p>
   <form class="form" method="post" action="/accounts/{{ account.id }}/diagnostic/download">
     {{ m.csrf() }}
     <div class="actions"><button class="btn" type="submit">{{ _("Download the archive") }}</button></div>
@@ -29,6 +29,13 @@
       <input type="password" id="s-{{ loop.index }}" name="secret-{{ key }}" autocomplete="off" required{% if loop.first %} autofocus{% endif %}>
     </div>
     {% endfor %}
+    <label class="choice">
+      <input type="checkbox" name="capture_http" value="on">
+      <span class="choice-text">
+        <span>{{ _("Also record the HTTP responses of the website") }}</span>
+        <span class="t-small t-muted">{{ _("What module maintainers need to fix a broken module: the pages as received, with your personal data and possibly session tokens.") }}</span>
+      </span>
+    </label>
     <div class="actions">
       <button class="btn" type="submit">{{ _("Start the diagnostic") }}</button>
       <a class="btn btn-secondary" href="/accounts/{{ account.id }}">{{ _("Cancel") }}</a>

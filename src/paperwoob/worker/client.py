@@ -129,6 +129,8 @@ class WorkerOptions:
     max_file_size: int = MAX_DOCUMENT_SIZE
     #: Diagnostic mode (WM-60): see :attr:`WorkerSession.diagnostic_files`.
     diagnostic: bool = False
+    #: Explicit option of a diagnostic run: woob records the HTTP exchanges.
+    capture_http: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,6 +346,7 @@ class WorkerSession:
                 connect_ports=ports,
                 log_level=self.options.log_level,  # type: ignore[arg-type]
                 diagnostic=self.options.diagnostic,
+                capture_http=self.options.diagnostic and self.options.capture_http,
             ),
             Ready,
         )
@@ -380,7 +383,7 @@ class WorkerSession:
             os.close(self._dir_fd)
             self._dir_fd = None
         if self._private_dir is not None:
-            if self.options.diagnostic and process is not None:
+            if self.options.diagnostic and self.options.capture_http and process is not None:
                 # The worker and its descendants are dead: nothing changes any more.
                 self.diagnostic_files = collect_files(
                     self._private_dir / DIAGNOSTIC_DIR, suffix=".har"

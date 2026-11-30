@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import stat
 import threading
 import zipfile
 from collections.abc import Iterator
@@ -16,14 +17,16 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from paperwoob.accounts import AccountService
-from paperwoob.config import load_settings
+from paperwoob.config import Settings, load_settings
 from paperwoob.db.engine import create_db_engine
 from paperwoob.db.migrate import upgrade_to_head
 from paperwoob.db.models import Run
 from paperwoob.diagnostics import (
     DiagnosticStore,
+    bug_report_trace,
     build_archive,
     clean_har,
+    render_bug_report,
     secret_variants,
 )
 from paperwoob.enums import RunMode, RunStatus
@@ -157,19 +160,59 @@ def test_archive_contents() -> None:
         assert "personal data" in zipped.read("README.txt").decode()
 
 
-def test_store_hands_an_archive_out_once() -> None:
-    store = DiagnosticStore(ttl=60, max_items=2)
+def test_store_hands_an_archive_out_once(tmp_path: Path) -> None:
+    store = DiagnosticStore(ttl=60, max_items=2, root=tmp_path)
     store.put("a", b"A")
     assert store.ready("a") is not None
+    [kept] = list(tmp_path.iterdir())
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
     assert store.take("a") == b"A"
+    assert not list(tmp_path.iterdir())  # deleted at download
     assert store.take("a") is None and store.ready("a") is None
     store.put("a", b"A")
     store.put("b", b"B")
-    store.put("c", b"C")  # the oldest is dropped: memory stays bounded
+    store.put("c", b"C")  # the oldest is dropped: the tmpfs stays bounded
     assert store.ready("a") is None and store.take("c") == b"C"
-    expired = DiagnosticStore(ttl=0)
-    expired.put("a", b"A")
-    assert expired.take("a") is None
+    assert len(list(tmp_path.iterdir())) == 1
+
+
+def test_store_deletes_expired_archives(tmp_path: Path) -> None:
+    store = DiagnosticStore(ttl=0, root=tmp_path)
+    store.put("a", b"A")
+    store.purge()
+    assert not list(tmp_path.iterdir())
+    assert store.take("a") is None
+    assert DiagnosticStore().ttl == 3600  # WM-60: one hour
+
+
+def test_bug_report_keeps_no_message() -> None:
+    trace = [
+        "Traceback (most recent call last):",
+        '  File "/data/woob/datadir/modules/3.7/woob_modules/shop/pages.py", line 12, in get',
+        '    raise ValueError(f"no contract for {name}")',
+        '  File "/opt/venv/lib/python3.13/site-packages/woob/browser/pages.py", line 3, in x',
+        "    return obj",
+        "ValueError: no contract for Jane Doe, 12 rue des Lilas",
+        "",
+        "During handling of the above exception, another exception occurred:",
+        "woob.exceptions.ParseError: account FR76 1234 unknown",
+        "    continued message line",
+        "something: else with data",
+    ]
+    lines = bug_report_trace(trace)
+    text = "\n".join(lines)
+    assert "Jane" not in text and "FR76" not in text and "Lilas" not in text
+    assert '  File "woob_modules/shop/pages.py", line 12, in get' in lines
+    assert '  File "site-packages/woob/browser/pages.py", line 3, in x' in lines
+    assert lines[-1] == "something"
+    assert "ValueError" in lines and "woob.exceptions.ParseError" in lines
+    report = render_bug_report(
+        module="shop",
+        details={"exception": "ValueError", "trace": lines, "module_version": "1", "woob": "3.7"},
+        python="3.13.5",
+    )
+    assert report.startswith("### Module `shop` fails")
+    assert "- woob: 3.7" in report and "```" in report
 
 
 # --------------------------------------------------------------------------- real worker
@@ -224,9 +267,16 @@ def test_diagnostic_run_captures_and_cleans(
                 {"login": login, "password": f"pw-{login}", "scenario": "http", "url": site},
             )
             session.commit()
-        report = SyncEngine(
+        diagnose = SyncEngine(
             settings, engine, vault, DiagnosticSink(), extra_module_dirs=[fake_modules]
-        ).sync("Diag", diagnostic=True)
+        ).sync
+        # Without the explicit option, no HTTP capture at all (WM-60).
+        plain = diagnose("Diag", diagnostic=True)
+        assert plain.diagnostic_archive is not None
+        with zipfile.ZipFile(io.BytesIO(plain.diagnostic_archive)) as zipped:
+            assert not [n for n in zipped.namelist() if n.startswith("har/")]
+            assert "DEBUG" in zipped.read("worker.log").decode()
+        report = diagnose("Diag", diagnostic=True, capture_http=True)
         assert report.status is RunStatus.SUCCEEDED, report.error
         assert report.diagnostic_archive is not None
         with zipfile.ZipFile(io.BytesIO(report.diagnostic_archive)) as zipped:
@@ -240,9 +290,37 @@ def test_diagnostic_run_captures_and_cleans(
         assert "very-secret-cookie" not in everything
         assert "DEBUG" in everything  # woob's debug log, diagnostic mode only
         with Session(engine) as session:
-            run = session.scalars(select(Run)).one()
+            run = session.scalars(select(Run).order_by(Run.id.desc())).first()
+            assert run is not None
             assert run.mode is RunMode.DIAGNOSTIC
             assert "DEBUG" not in (run.log or "")
             assert "diagnostic:" in (run.log or "")
+    finally:
+        engine.dispose()
+
+
+def test_module_errors_keep_a_bug_report(unsigned_settings: Settings, fake_modules: Path) -> None:
+    engine = create_db_engine(unsigned_settings.database_path)
+    upgrade_to_head(engine)
+    vault = Vault(unsigned_settings.secret_keys)
+    try:
+        with Session(engine) as session:
+            AccountService(session, vault).create(
+                "Broken",
+                "paperwoob_fake",
+                {"login": "bug-user", "password": "pw-bug-user", "scenario": "crash"},
+            )
+            session.commit()
+        report = SyncEngine(
+            unsigned_settings, engine, vault, DiagnosticSink(), extra_module_dirs=[fake_modules]
+        ).sync("Broken", dry_run=True)
+        assert report.error is not None and report.error.kind.value == "module_error"
+        with Session(engine) as session:
+            run = session.scalars(select(Run)).one()
+            assert run.bug_report is not None
+            assert run.bug_report["exception"] == "KeyError"
+            trace = "\n".join(run.bug_report["trace"])
+        assert 'File "woob_modules/paperwoob_fake/module.py"' in trace
+        assert "KeyError:" not in trace and "bug-user" not in trace
     finally:
         engine.dispose()

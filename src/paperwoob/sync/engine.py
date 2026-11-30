@@ -24,7 +24,12 @@ from paperwoob import settings_store
 from paperwoob.accounts import AccountService, backend_name
 from paperwoob.config import Settings
 from paperwoob.db.models import Account, Document, Module, Run, Subscription
-from paperwoob.diagnostics import build_archive, clean_har, secret_variants
+from paperwoob.diagnostics import (
+    bug_report_trace,
+    build_archive,
+    clean_har,
+    secret_variants,
+)
 from paperwoob.enums import (
     AccountStatus,
     DocumentStatus,
@@ -132,6 +137,15 @@ def _close_run(
     run.finished_at = _now()
     run.counters = dict(report.counters)
     run.log = redact("\n".join(log))[-_MAX_LOG:]
+    error = report.error
+    if error is not None and error.kind is ErrorKind.MODULE_ERROR and error.traceback:
+        module = session.get(Module, account.module)
+        run.bug_report = {
+            "exception": error.exception[:64],
+            "trace": bug_report_trace(error.traceback),
+            "module_version": module.installed_version if module else None,
+            "woob": woob_core_version(),
+        }
     session.commit()
 
 
@@ -263,9 +277,11 @@ class SyncEngine:
         interaction_handler: InteractionHandler | None = None,
         asked_secrets: dict[str, str] | None = None,
         diagnostic: bool = False,
+        capture_http: bool = False,
     ) -> SyncReport:
-        """Run one account. ``diagnostic`` (spec 4.7): a simulation with woob DEBUG
-        logs and an HTTP capture, returned as a cleaned archive in the report."""
+        """Run one account. ``diagnostic`` (WM-60): a simulation with woob DEBUG
+        logs and, with ``capture_http``, an HTTP capture; returned as a cleaned
+        archive in the report."""
         dry_run = dry_run or diagnostic
         with Session(self.engine, expire_on_commit=False) as session:
             accounts = AccountService(session, self.vault)
@@ -294,6 +310,7 @@ class SyncEngine:
                     handler=interaction_handler,
                     asked=asked_secrets or {},
                     diagnostic=diagnostic,
+                    capture_http=diagnostic and capture_http,
                 )
             except ProviderError as error:
                 report.error = error
@@ -387,6 +404,7 @@ class SyncEngine:
         handler: InteractionHandler | None,
         asked: dict[str, str],
         diagnostic: bool = False,
+        capture_http: bool = False,
     ) -> None:
         try:
             modules_dir = verified_module_dir(
@@ -424,7 +442,9 @@ class SyncEngine:
 
         transit_dir = Path(tempfile.mkdtemp(prefix="pw-transit-", dir=self.options.tmp_root))
         worker = WorkerSession(
-            replace(self.options, diagnostic=True) if diagnostic else self.options,
+            replace(self.options, diagnostic=True, capture_http=capture_http)
+            if diagnostic
+            else self.options,
             modules_dir=modules_dir,
             label=f"account {account.id}",
             secrets=secrets,

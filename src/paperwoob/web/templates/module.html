@@ -119,6 +119,7 @@
       <div class="fact"><dt>{{ _("Maintainer") }}</dt><dd>{{ offer.entry.maintainer or "—" }}</dd></div>
       <div class="fact"><dt>{{ _("Licence") }}</dt><dd>{{ offer.entry.license or "—" }}</dd></div>
       {% endif %}
+      <div class="fact"><dt>{{ _("Problems") }}</dt><dd><a href="{{ tracker }}" rel="noopener noreferrer" target="_blank">{{ _("woob's issue tracker") }}</a></dd></div>
       <div class="fact"><dt>{{ _("Accounts") }}</dt><dd>{% for account in accounts %}<a href="/accounts/{{ account.id }}">{{ account.name }}</a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd></div>
     </dl>
   </aside>

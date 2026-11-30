@@ -70,9 +70,11 @@ class Setup(_Msg):
     #: Allowed TCP destination ports (Landlock ABI >= 4); empty = unrestricted.
     connect_ports: list[int] = Field(default_factory=list, max_length=64)
     log_level: Literal["INFO", "WARNING", "ERROR", "DEBUG"] = "INFO"
-    #: Diagnostic mode (WM-60): woob DEBUG logs and HTTP capture (HAR) in
-    #: ``<work dir>/diagnostic``, read by the main process after the worker exits.
+    #: Diagnostic mode (WM-60): woob DEBUG logs; with ``capture_http`` (an
+    #: explicit option), woob's HTTP capture (HAR) in ``<work dir>/diagnostic``,
+    #: read by the main process after the worker exits.
     diagnostic: bool = False
+    capture_http: bool = False
 
 
 class Open(_Msg):

@@ -21,6 +21,7 @@ from starlette.responses import Response
 from paperwoob import audit
 from paperwoob.config import UpdatePolicy
 from paperwoob.db.models import Account, Module, ModuleEvent, Repository
+from paperwoob.diagnostics import WOOB_TRACKER
 from paperwoob.enums import ModuleEventKind, ModuleUpdatePolicy, RepositoryKind
 from paperwoob.messages import N_
 from paperwoob.module_paths import MODULE_NAME_RE, woob_core_version
@@ -458,6 +459,7 @@ def module_page(ctx: CtxDep, name: str) -> Response:
         history=_history(ctx, name, limit=20),
         format_version=format_version,
         messages=MESSAGES,
+        tracker=WOOB_TRACKER,
     )
 
 

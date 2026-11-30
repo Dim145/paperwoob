@@ -61,14 +61,18 @@ uses [Semantic Versioning](https://semver.org/).
   and an audit event.
 - Diagnostic mode (spec 4.7, WM-60): from the account page (re-authentication
   required) or `paperwoob account diagnose NAME --output FILE`, a simulation
-  runs with woob's DEBUG log and an HTTP capture (HAR). The archive is
-  cleaned (known secrets in raw, URL- and JSON-encoded forms, cookies,
-  authorization headers, password/token/code-like names, binary bodies),
-  built in memory, handed out once within 15 minutes after a
-  re-authentication (the CLI writes a new 0600 file), and audited. DEBUG
-  lines never reach the service log nor the stored run log. The archive
-  still contains the text of the website pages, with personal data: the page
-  and the archive README say so.
+  runs with woob's DEBUG log and, only on explicit option
+  (`--capture-http`), an HTTP capture (HAR). The archive is cleaned (known
+  secrets in raw, URL- and JSON-encoded forms, cookies, authorization
+  headers, password/token/code-like names, binary bodies), kept in `/tmp`,
+  handed out once after a re-authentication and deleted at download or
+  after one hour (the CLI writes a new 0600 file), and audited. DEBUG lines
+  never reach the service log nor the stored run log. The page and the
+  archive README warn that it contains personal data and may contain
+  session tokens.
+- Bug report (WM-61): for a module error, the account page prepares a
+  report for woob's tracker (module and versions, exception type, traceback
+  without any error message), to read before copying it.
 - Log masking: a sensitive pair inside the value of a harmless one
   (`logger: password=x`) is now masked.
 - woob modules page (Figma 8:114): official repository card (keyring
