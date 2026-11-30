@@ -537,8 +537,10 @@ Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
 3. **Done (2026-11-30).** Interface tests in a real browser (Playwright,
    CI): setup wizard, account creation, 2FA flow, module management, phone
    layout. `tests/test_browser.py`.
-4. Translations: a test that catches untranslated template text; review of
-   the French wording.
+4. **Done (2026-11-30).** Translations: a test that catches untranslated
+   template text; review of the French wording (independent agent: 42
+   corrections, terminology aligned on Paperless-ngx's own French:
+   « étiquette », « réauthentification », « dossier », « processus »).
 5. **Done (2026-11-30).** Documentation: README (presentation,
    screenshots, installation, configuration, 2FA FAQ, security summary),
    configuration reference, API guide, hardening (reverse proxy, egress
