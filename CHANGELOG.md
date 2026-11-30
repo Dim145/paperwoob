@@ -6,7 +6,17 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed — J6 (in progress)
+## [1.0.0] - 2026-11-30
+
+First public release. paperwoob logs in to customer portals with woob
+modules, downloads the new documents and files them into Paperless-ngx,
+classified and never twice, from a hardened container with a web interface
+(English and French): woob module management with signature and integrity
+checks, schedules, interactive two-factor logins, notifications, a token
+API, and signed multi-architecture images with SBOM and provenance. The
+sections below list everything by milestone.
+
+### Changed — J6
 
 - TOTP is mandatory for the local login as soon as
   `PAPERWOOB_TRUSTED_PROXIES` is set (interface behind a reverse proxy,
@@ -19,7 +29,7 @@ uses [Semantic Versioning](https://semver.org/).
 - Phones: the menu no longer makes every page scroll sideways (EF-67).
 - Modules without an icon show nothing instead of a broken image.
 
-### Added — J6 (in progress)
+### Added — J6 (hardening, translations, documentation, release)
 
 - Secret-leak test (spec 12.1, acceptance criterion 9) through the
   interface, the workers, the interactive login, the notifications and the
@@ -40,7 +50,7 @@ uses [Semantic Versioning](https://semver.org/).
   module pages, phone layout and dark theme. New development dependency:
   Playwright.
 
-### Added — J5 (in progress)
+### Added — J5 (schedules, 2FA, notifications, API)
 
 - Scheduled synchronisations (EF-30, EF-38): a global cron schedule, set in
   the settings unless `PAPERWOOB_SCHEDULE` fixes it, which each account can
@@ -99,6 +109,10 @@ uses [Semantic Versioning](https://semver.org/).
   against the client address.
 - Log lines keep their logger name unmasked (`paperwoob.auth.*` lost the
   first word of their message).
+- Validation patterns (module names, API tokens, TOTP codes, durations,
+  hosts…) no longer accept a trailing newline (`\Z` instead of `$`), and
+  module names are checked before any file path is built from them
+  (CodeQL, py/path-injection).
 - New runtime dependency: Apprise (spec 3.2), with markdown, PyYAML,
   requests-oauthlib and oauthlib (about 16 MB, mostly Apprise's service
   plugins).
