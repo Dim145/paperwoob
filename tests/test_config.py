@@ -324,3 +324,14 @@ def test_totp_is_mandatory_behind_a_reverse_proxy(base_env: dict[str, str]) -> N
     # Proxy authentication: the proxy owns the login, TOTP included.
     proxy = load_settings({**behind, "PAPERWOOB_AUTH_MODE": "proxy"})
     assert not proxy.require_totp
+
+
+def test_validation_patterns_refuse_a_trailing_newline() -> None:
+    """``$`` matches before a final newline: validation patterns end with ``\\Z``."""
+    from paperwoob.auth.totp import _CODE_RE
+    from paperwoob.module_paths import validate_module_name
+
+    with pytest.raises(ValueError):
+        validate_module_name("bouygues\n")
+    assert validate_module_name("bouygues") == "bouygues"
+    assert _CODE_RE.match("123456") and not _CODE_RE.match("123456\n")

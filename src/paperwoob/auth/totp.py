@@ -27,7 +27,7 @@ RECOVERY_CODE_COUNT: Final = 10
 _RECOVERY_ALPHABET: Final = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
 _RECOVERY_GROUPS: Final = 4
 _RECOVERY_GROUP_SIZE: Final = 5  # 20 characters from 31 symbols: ~99 bits
-_CODE_RE: Final = re.compile(r"^\d{6}$")
+_CODE_RE: Final = re.compile(r"^\d{6}\Z")
 
 
 def new_secret() -> str:

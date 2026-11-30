@@ -17,7 +17,7 @@ from typing import Final
 from paperwoob.config import Settings
 from paperwoob.storage import WoobPaths
 
-MODULE_NAME_RE: Final = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+MODULE_NAME_RE: Final = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 
 
 class ModuleNotInstalledError(LookupError):

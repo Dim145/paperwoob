@@ -36,7 +36,7 @@ from paperwoob.enums import (
     ModuleUpdatePolicy,
     RepositoryKind,
 )
-from paperwoob.module_paths import installed_modules_dir
+from paperwoob.module_paths import installed_modules_dir, validate_module_name
 from paperwoob.modules.catalogue import (
     ensure_official_repository,
     load_keyring,
@@ -102,6 +102,10 @@ def effective_policy(module: Module, default: UpdatePolicy) -> str:
 
 
 def installed_module(session: Session, name: str) -> Module:
+    try:
+        validate_module_name(name)  # before any path is built from it
+    except ValueError as exc:
+        raise ModuleInstallError(str(exc)) from None
     module = session.get(Module, name)
     if module is None or module.installed_version is None:
         raise ModuleInstallError(f"module {name!r} is not installed")

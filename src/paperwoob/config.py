@@ -69,11 +69,11 @@ SECRET_VARIABLES: Final = (
 #: (see the ``audit_log`` triggers), so the setting cannot go below it.
 MIN_AUDIT_RETENTION_DAYS: Final = 30
 
-_DURATION_RE: Final = re.compile(r"^(\d+)\s*([smhd]?)$", re.IGNORECASE)
-_SIZE_RE: Final = re.compile(r"^(\d+)\s*([kmg]?)b?$", re.IGNORECASE)
-_HEX64_RE: Final = re.compile(r"^[0-9a-f]{64}$")
-_HEADER_RE: Final = re.compile(r"^[A-Za-z0-9-]{1,64}$")
-_HOST_RE: Final = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$")
+_DURATION_RE: Final = re.compile(r"^(\d+)\s*([smhd]?)\Z", re.IGNORECASE)
+_SIZE_RE: Final = re.compile(r"^(\d+)\s*([kmg]?)b?\Z", re.IGNORECASE)
+_HEX64_RE: Final = re.compile(r"^[0-9a-f]{64}\Z")
+_HEADER_RE: Final = re.compile(r"^[A-Za-z0-9-]{1,64}\Z")
+_HOST_RE: Final = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?\Z")
 
 _DURATION_UNITS: Final = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 _SIZE_UNITS: Final = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}

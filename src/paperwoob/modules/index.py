@@ -26,9 +26,9 @@ MAX_MODULES: Final = 2000
 MAX_TEXT: Final = 500
 MAX_LIST: Final = 50
 
-_STAMP_RE: Final = re.compile(r"^\d{12}$")
+_STAMP_RE: Final = re.compile(r"^\d{12}\Z")
 #: Capability class names; the index also lists base classes (``BasePasteModule``).
-_CAPABILITY_RE: Final = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_CAPABILITY_RE: Final = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}\Z")
 
 
 class IndexFormatError(ValueError):

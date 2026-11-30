@@ -84,7 +84,7 @@ CtxDep = Annotated[Ctx, Depends(page_context)]
 
 DOCUMENT_CAPABILITY: Final = "CapDocument"
 TABS: Final = ("installed", "catalogue", "repositories")
-_HEX64: Final = re.compile(r"^[0-9a-f]{64}$")
+_HEX64: Final = re.compile(r"^[0-9a-f]{64}\Z")
 #: Errors of module operations, shown to the administrator (no secret inside).
 OPERATION_ERRORS: Final = (
     ModuleInstallError,

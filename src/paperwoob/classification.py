@@ -33,7 +33,7 @@ TITLE_VARIABLES: Final = frozenset(
 #: Paperless limits titles to 128 characters.
 MAX_TITLE: Final = 128
 MAX_TEMPLATE: Final = 200
-_DATE_SPEC_RE: Final = re.compile(r"^(?:%[aAbBdHjmMpSyYuVGeIUWz%]|[ ._/,:\-'A-Za-z0-9])*$")
+_DATE_SPEC_RE: Final = re.compile(r"^(?:%[aAbBdHjmMpSyYuVGeIUWz%]|[ ._/,:\-'A-Za-z0-9])*\Z")
 
 #: woob ``DocumentTypes`` values (EF-20), as found in woob 3.7.
 WOOB_DOCUMENT_TYPES: Final = (

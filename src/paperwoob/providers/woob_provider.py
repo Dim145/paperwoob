@@ -47,7 +47,7 @@ from paperwoob.providers.woob_errors import classify
 #: ``_debug_dir`` would write raw HTTP responses anywhere (WM-60).
 ALLOWED_PRIVATE_OPTIONS: Final = frozenset({"_proxy", "_proxy_ssl"})
 
-_EXT_RE: Final = re.compile(r"^[a-z0-9]{1,8}$")
+_EXT_RE: Final = re.compile(r"^[a-z0-9]{1,8}\Z")
 
 
 def _text(value: Any, limit: int) -> str:

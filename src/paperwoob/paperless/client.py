@@ -66,7 +66,7 @@ ADMIN_PERMISSIONS: Final = frozenset(
 
 ObjectKind = Literal["correspondents", "tags", "document_types", "storage_paths", "custom_fields"]
 
-_TASK_ID_RE: Final = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+_TASK_ID_RE: Final = re.compile(r"^[A-Za-z0-9-]{8,64}\Z")
 _PRIVATE_SUFFIXES: Final = (".lan", ".local", ".localdomain", ".home", ".home.arpa", ".internal")
 _MAX_PAGES: Final = 1000
 _MIME_TYPES: Final = {

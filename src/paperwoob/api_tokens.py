@@ -26,7 +26,7 @@ from paperwoob.db.models import ApiToken
 from paperwoob.enums import ApiTokenScope
 
 PREFIX: Final = "pwb_"
-_FORMAT: Final = re.compile(r"^(pwb_[0-9a-f]{8})_[A-Za-z0-9_-]{43}$")
+_FORMAT: Final = re.compile(r"^(pwb_[0-9a-f]{8})_[A-Za-z0-9_-]{43}\Z")
 MAX_NAME: Final = 100
 MAX_TOKENS: Final = 50
 #: Compared against when the prefix is unknown, so timing reveals nothing.
