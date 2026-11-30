@@ -33,6 +33,15 @@ uses [Semantic Versioning](https://semver.org/).
   personal data: account name, event, counts and a link built from
   `PAPERWOOB_BASE_URL` (ES-42). Addresses that would make Apprise read a
   file or a template are refused.
+- Interactive login (EF-51 to EF-54, Figma 6:97): a "Log in" button runs
+  the account interactively and opens a window over its page; the website's
+  questions appear there (fields to fill, or "I have validated" for a
+  validation in an app). Answers go to the waiting run in memory only; a
+  question expires after 10 minutes (or when cancelled) and the account goes
+  back to "login required". A refused code means "login required", not
+  "credentials refused". The worker's time limit is paused while a question
+  waits. The session obtained is reused by the next scheduled runs (EF-53);
+  a CAPTCHA puts the account in "action needed" with an explanation (EF-54).
 - New runtime dependency: Apprise (spec 3.2), with markdown, PyYAML,
   requests-oauthlib and oauthlib (about 16 MB, mostly Apprise's service
   plugins).

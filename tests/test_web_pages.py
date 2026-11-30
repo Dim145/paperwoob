@@ -5,20 +5,30 @@ from __future__ import annotations
 
 import re
 import shutil
+import sys
+import time
 from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
 import respx
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from conftest import FAKE_MODULES, TotpClock
 from fake_paperless import BASE, TOKEN, FakePaperless
 from paperwoob.accounts import AccountService
 from paperwoob.config import Settings, load_settings
-from paperwoob.db.models import Account, AuditLog, Document, Module, Run, WebSession
+from paperwoob.db.models import (
+    Account,
+    AuditLog,
+    Document,
+    Module,
+    PendingInteraction,
+    Run,
+    WebSession,
+)
 from paperwoob.enums import AccountStatus, DocumentStatus, ModuleStatus
 from paperwoob.module_paths import installed_modules_dir
 from paperwoob.modules.integrity import integrity_manifest
@@ -713,3 +723,97 @@ def test_notification_settings(
     ui.get("/settings")
     removal = ui.post("/settings/notifications/urls/remove", {})
     assert removal.headers["location"].startswith("/reauth")  # ES-24
+
+
+# ---------------------------------------------------------- interactive login (EF-51, EF-52)
+
+
+def _login_panel(ui: Browser, account_id: int, wanted: str) -> str:
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        panel = ui.get(f"/accounts/{account_id}/login/panel").text
+        if wanted in panel:
+            return panel
+        time.sleep(0.1)
+    raise AssertionError(f"{wanted!r} never shown")
+
+
+def test_interactive_login_with_a_code(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    runner: SyncRunner,
+    paperless: FakePaperless,
+    fake_login: str,
+) -> None:
+    sys.path.insert(0, str(FAKE_MODULES))
+    from paperwoob_fake.module import expected_otp
+
+    with Session(web_engine) as db:
+        account = AccountService(db, Vault(web_settings.secret_keys)).create(
+            "Payroll",
+            "paperwoob_fake",
+            {"login": fake_login, "password": "pw-" + fake_login, "scenario": "otp"},
+        )
+        account.status = AccountStatus.LOGIN_REQUIRED
+        db.commit()
+        account_id = account.id
+    page = ui.get(f"/accounts/{account_id}").text
+    assert f'action="/accounts/{account_id}/login"' in page and "Synchronise now" not in page
+    started = ui.post(f"/accounts/{account_id}/login")
+    assert started.headers["location"] == f"/accounts/{account_id}/login"
+    window = ui.get(started.headers["location"]).text
+    assert 'role="dialog"' in window and '<div class="shell" inert>' in window
+
+    panel = _login_panel(ui, account_id, "Message from the website")
+    assert "Code received by SMS" in panel and "The question expires at" in panel
+    interaction = re.search(rf'action="/accounts/{account_id}/login/(\d+)"', panel)
+    assert interaction is not None
+    ui.get(f"/accounts/{account_id}/login")
+    code = expected_otp(fake_login)
+    sent = ui.post(f"/accounts/{account_id}/login/{interaction[1]}", {"answer-0": code})
+    assert sent.headers["location"] == f"/accounts/{account_id}/login"
+    assert runner.wait_idle(60)
+    done = ui.get(f"/accounts/{account_id}/login/panel").text
+    assert "Connected" in done and "hx-trigger" not in done
+    with Session(web_engine) as db:
+        account = db.get(Account, account_id)
+        assert account is not None and account.status is AccountStatus.OK
+        assert db.scalar(select(func.count()).select_from(PendingInteraction)) == 0
+        details = " ".join(str(a.details) for a in db.scalars(select(AuditLog)))
+        assert code not in details  # answers are never stored
+        events = set(db.scalars(select(AuditLog.event)))
+        assert {"account.login_started", "account.login_answered"} <= events
+
+
+def test_interactive_login_cancelled(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    runner: SyncRunner,
+    paperless: FakePaperless,
+    fake_login: str,
+) -> None:
+    with Session(web_engine) as db:
+        account = AccountService(db, Vault(web_settings.secret_keys)).create(
+            "Bank",
+            "paperwoob_fake",
+            {"login": fake_login, "password": "pw-" + fake_login, "scenario": "app_validation"},
+        )
+        db.commit()
+        account_id = account.id
+    page = ui.get(f"/accounts/{account_id}").text
+    assert "Interactive login" in page
+    ui.post(f"/accounts/{account_id}/login")
+    panel = _login_panel(ui, account_id, "I have validated")
+    assert "mobile application" in panel
+    interaction = re.search(rf'action="/accounts/{account_id}/login/(\d+)"', panel)
+    assert interaction is not None
+    ui.get(f"/accounts/{account_id}/login")
+    ui.post(f"/accounts/{account_id}/login/{interaction[1]}/cancel")
+    assert runner.wait_idle(60)
+    done = ui.get(f"/accounts/{account_id}/login/panel").text
+    assert "Not connected" in done and "Login cancelled." in done and "Try again" in done
+    with Session(web_engine) as db:
+        account = db.get(Account, account_id)
+        assert account is not None and account.status is AccountStatus.LOGIN_REQUIRED

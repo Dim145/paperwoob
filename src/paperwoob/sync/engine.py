@@ -45,7 +45,12 @@ from paperwoob.logging_setup import redact
 from paperwoob.module_paths import ModuleNotInstalledError, module_dirs, woob_core_version
 from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, modules_in_use
 from paperwoob.paperless.client import PaperlessError, PaperlessRejected
-from paperwoob.providers.base import ProviderError, RemoteDocument, RemoteSubscription
+from paperwoob.providers.base import (
+    ProviderError,
+    Question,
+    RemoteDocument,
+    RemoteSubscription,
+)
 from paperwoob.sync.sinks import DeliveryTarget, Sink
 from paperwoob.vault import Vault
 from paperwoob.worker.client import InteractionHandler, WorkerOptions, WorkerSession
@@ -188,6 +193,29 @@ def status_after_error(kind: ErrorKind, previous: AccountStatus, consecutive: in
     return previous if previous is not AccountStatus.SYNCING else AccountStatus.OK
 
 
+def _remembering(handler: InteractionHandler, keys: set[str]) -> InteractionHandler:
+    """Note the fields the website asked for during an interactive run."""
+
+    def ask(question: Question) -> dict[str, str] | None:
+        keys.update(f.key for f in question.fields)
+        return handler(question)
+
+    return ask
+
+
+def _refused_answer(error: ProviderError, asked_keys: set[str]) -> ProviderError:
+    """A wrong verification code is not a wrong password (EF-51).
+
+    Modules report it as invalid credentials naming the code field: the
+    account then needs a new login, not new credentials."""
+    bad = set(error.bad_fields or ())
+    if error.kind is ErrorKind.INVALID_CREDENTIALS and bad and bad <= asked_keys:
+        return ProviderError(
+            ErrorKind.INTERACTION_REQUIRED, "The website refused the answer to its question."
+        )
+    return error
+
+
 def worker_options(settings: Settings) -> WorkerOptions:
     return WorkerOptions(
         timeout=settings.worker_timeout,
@@ -301,6 +329,9 @@ class SyncEngine:
             session.commit()
             report = SyncReport(run_id=run.id, status=RunStatus.RUNNING)
             log: list[str] = []
+            asked_keys: set[str] = set()
+            if interaction_handler is not None:
+                interaction_handler = _remembering(interaction_handler, asked_keys)
             try:
                 self._run(
                     session,
@@ -315,6 +346,7 @@ class SyncEngine:
                     capture_http=diagnostic and capture_http,
                 )
             except ProviderError as error:
+                error = _refused_answer(error, asked_keys)
                 report.error = error
                 report.status = RunStatus.FAILED
                 account.consecutive_failures += 1

@@ -22,6 +22,7 @@ import subprocess  # nosec B404  # nosemgrep
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from collections import deque
 from collections.abc import Callable, Iterable
@@ -84,6 +85,8 @@ _MAX_DIAGNOSTIC_LINES: Final = 10_000
 MAX_DIAGNOSTIC_FILES: Final = 16
 MAX_DIAGNOSTIC_BYTES: Final = 24 * 1024 * 1024
 _MAX_LINE: Final = 4000
+#: Time left to a worker after an answer, whatever it had before the question.
+_MIN_TIME_AFTER_ANSWER: Final = 120.0
 #: Questions accepted within one request; a worker asking more is killed.
 MAX_INTERACTIONS_PER_REQUEST: Final = 10
 #: Error kinds a worker may report. The others (tampered module, untrusted
@@ -291,6 +294,7 @@ class WorkerSession:
         self._private_dir: Path | None = None
         self._dir_fd: int | None = None
         self._timer: threading.Timer | None = None
+        self._deadline = 0.0
         self._expired = threading.Event()
         self._stderr_thread: threading.Thread | None = None
         self.sandbox: SandboxReport | None = None
@@ -330,9 +334,7 @@ class WorkerSession:
             target=self._pump_stderr, name=f"worker-stderr-{self._process.pid}", daemon=True
         )
         self._stderr_thread.start()
-        self._timer = threading.Timer(self.options.timeout.total_seconds(), self._expire)
-        self._timer.daemon = True
-        self._timer.start()
+        self._arm(self.options.timeout.total_seconds())
 
         seconds = max(int(self.options.timeout.total_seconds()), 10)
         ports = sorted(DEFAULT_CONNECT_PORTS | proxy_ports(os.environ))
@@ -390,6 +392,12 @@ class WorkerSession:
                 )
             shutil.rmtree(self._private_dir, ignore_errors=True)
             self._private_dir = None
+
+    def _arm(self, seconds: float) -> None:
+        self._deadline = time.monotonic() + seconds
+        self._timer = threading.Timer(seconds, self._expire)
+        self._timer.daemon = True
+        self._timer.start()
 
     def _expire(self) -> None:
         self._expired.set()
@@ -463,7 +471,18 @@ class WorkerSession:
     def _answer(self, question: Question) -> Answer | Cancel:
         if self._handler is None:
             return Cancel()
-        answers = self._handler(question)
+        # Time spent waiting for a human does not count against the worker's
+        # time limit (EF-52 lets a question wait ten minutes).
+        if self._timer is not None:
+            self._timer.cancel()
+        if self._expired.is_set():
+            return Cancel()
+        remaining = self._deadline - time.monotonic()
+        try:
+            answers = self._handler(question)
+        finally:
+            if not self._expired.is_set():
+                self._arm(max(remaining, _MIN_TIME_AFTER_ANSWER))
         if answers is None:
             return Cancel()
         expected = {f.key for f in question.fields}

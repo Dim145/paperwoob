@@ -1,6 +1,11 @@
 {% extends "app.html" %}
 {% import "macros.html" as m with context %}
 {% block title %}{{ account.name }}{% endblock %}
+{% macro login_button(account, ask_fields, queued, classes="btn") %}
+{%- if ask_fields %}<a class="{{ classes }}" href="/accounts/{{ account.id }}/sync?login=1">{{ _("Log in") }}</a>
+{%- else %}<form class="inline-form" method="post" action="/accounts/{{ account.id }}/login">{{ m.csrf() }}<button class="{{ classes }}" type="submit"{% if queued %} disabled{% endif %}>{{ _("Log in") }}</button></form>
+{%- endif %}
+{% endmacro %}
 {% block content %}
 <div class="page-head">
   {{ m.back("/accounts", "All the accounts") }}
@@ -8,7 +13,9 @@
     <h1 class="t-title">{{ account.name }}</h1>
     {{ m.account_badge(account.status) }}
     <span class="spacer"></span>
-    {% if ask_fields %}
+    {% if account.status.value == "login_required" %}
+    {{ login_button(account, ask_fields, queued) }}
+    {% elif ask_fields %}
     <a class="btn btn-secondary" href="/accounts/{{ account.id }}/sync?dry_run=1">{{ _("Simulate") }}</a>
     <a class="btn" href="/accounts/{{ account.id }}/sync">{{ _("Synchronise now") }}</a>
     {% else %}
@@ -123,6 +130,10 @@
           <a class="btn btn-secondary btn-small" href="/accounts/{{ account.id }}/edit">{{ _("Edit") }}</a>
         </div>
         <div class="row row-center">
+          <div class="row-main"><span class="t-strong">{{ _("Interactive login") }}</span><span class="t-small t-muted">{{ _("Log in yourself when the website asks for a verification code or a validation in its app.") }}</span></div>
+          {{ login_button(account, ask_fields, queued, "btn btn-secondary btn-small") }}
+        </div>
+        <div class="row row-center">
           <div class="row-main"><span class="t-strong">{{ _("Website session") }}</span><span class="t-small t-muted">{{ _("Forget it to force a new login at the next run.") }}</span></div>
           <form method="post" action="/accounts/{{ account.id }}/forget-session">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("Forget") }}</button></form>
         </div>
@@ -208,3 +219,6 @@
   </section>
 </div>
 {% endblock %}
+{# The page behind the login window is inert: focus stays in the window. #}
+{% block shell_attributes %}{% if login %} inert{% endif %}{% endblock %}
+{% block overlay %}{% if login %}{% include "accounts/_login.html" %}{% endif %}{% endblock %}

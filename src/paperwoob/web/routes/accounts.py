@@ -359,6 +359,7 @@ def _detail_page(
     status_code: int = 200,
     schedule_error: str = "",
     schedule_value: str | None = None,
+    login: dict[str, Any] | None = None,
 ) -> Response:
     from paperwoob.scheduler import global_schedule  # noqa: PLC0415
 
@@ -420,6 +421,7 @@ def _detail_page(
         global_schedule=global_schedule(ctx.db, ctx.settings),
         schedule_value=account.schedule or "" if schedule_value is None else schedule_value,
         schedule_error=schedule_error,
+        login=login,
     )
 
 
@@ -454,7 +456,15 @@ def save_schedule(ctx: CtxDep, account_id: int) -> Response:
 # --------------------------------------------------------------------------- synchronisation
 
 
-def _start(ctx: Ctx, account: Account, *, dry_run: bool, asked: dict[str, str]) -> Response:
+def _start(
+    ctx: Ctx,
+    account: Account,
+    *,
+    dry_run: bool,
+    asked: dict[str, str],
+    login: bool = False,
+) -> Response:
+    """Queue a run; ``login``: interactive, followed on the login window (EF-51)."""
     from paperwoob.sync.engine import PAPERLESS_ALERT  # noqa: PLC0415
     from paperwoob.web.layout import paperless_configured  # noqa: PLC0415
 
@@ -467,8 +477,19 @@ def _start(ctx: Ctx, account: Account, *, dry_run: bool, asked: dict[str, str]) 
     if alert and alert.get("kind") == "paperless_auth":
         return ctx.redirect(base + "paperless_suspended")
     runner = ctx.services.runner
-    if runner is None or runner.submit(account.name, dry_run=dry_run, asked_secrets=asked) is None:
+    handler = ctx.services.interactions.handler(account.id) if login else None
+    if (
+        runner is None
+        or runner.submit(
+            account.name, dry_run=dry_run, asked_secrets=asked, interaction_handler=handler
+        )
+        is None
+    ):
         return ctx.redirect(base + "already_running")
+    if login:
+        ctx.audit("account.login_started", target=account.name)
+        ctx.db.commit()
+        return ctx.redirect(f"/accounts/{account.id}/login")
     return ctx.redirect(base + ("simulation_started" if dry_run else "sync_started"))
 
 
@@ -494,14 +515,15 @@ def sync_all(ctx: CtxDep) -> Response:
 
 
 @router.get("/{account_id}/sync")
-def sync_form(ctx: CtxDep, account_id: int, dry_run: int = 0) -> Response:
+def sync_form(ctx: CtxDep, account_id: int, dry_run: int = 0, login: int = 0) -> Response:
     """WM-33: secrets "asked at each connection" are typed here, never stored."""
     require_user(ctx)
     account = _account(ctx, account_id)
     fields = AccountService(ctx.db, ctx.vault).ask_fields(account)
     if not fields:
         return ctx.redirect(f"/accounts/{account.id}")
-    return ctx.render("accounts/ask_secrets.html", account=account, fields=fields, dry_run=dry_run)
+    action = "login" if login else "simulate" if dry_run else "sync"
+    return ctx.render("accounts/ask_secrets.html", account=account, fields=fields, action=action)
 
 
 @router.post("/{account_id}/sync")

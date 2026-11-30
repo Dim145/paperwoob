@@ -1,0 +1,56 @@
+{# Content of the login window; polled (HTMX) while the run connects. #}
+{% import "macros.html" as m with context %}
+<div class="modal-body" id="login-panel"
+  {%- if login.state == "running" %} hx-get="/accounts/{{ account.id }}/login/panel" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <p class="t-small-strong t-muted">{{ _("Login to {account}", account=account.name) }}</p>
+  {% if login.state == "question" %}
+  {% set question = login.pending %}
+  <h2 class="t-section" id="login-title">{{ _("Validate the login in the application") if login.app else _("Answer the website") }}</h2>
+  <p>{{ _("The website asks for a confirmation before giving access to the account. Confirm it, then come back here.") if login.app else _("The website asks for a verification. Your answer only serves to finish this login.") }}</p>
+  {% if question.prompt %}
+  <div class="quote">
+    <span class="t-small t-muted">{{ _("Message from the website") }}</span>
+    <p>{{ question.prompt }}</p>
+  </div>
+  {% endif %}
+  <form class="form" method="post" action="/accounts/{{ account.id }}/login/{{ question.id }}">
+    {{ m.csrf() }}
+    {% for field in login.fields %}
+    <div class="field">
+      <label for="answer-{{ loop.index0 }}">{{ field.label or field.key }}</label>
+      {% if field.choices %}
+      <select id="answer-{{ loop.index0 }}" name="answer-{{ loop.index0 }}"{% if field.required %} required{% endif %}>
+        {% for choice in field.choices %}<option value="{{ choice.value }}">{{ choice.label or choice.value }}</option>{% endfor %}
+      </select>
+      {% else %}
+      <input class="code-input" id="answer-{{ loop.index0 }}" name="answer-{{ loop.index0 }}" type="{{ 'password' if field.masked else 'text' }}" maxlength="4000" required autocomplete="{{ 'one-time-code' if login.fields|length == 1 else 'off' }}" spellcheck="false" autocapitalize="none"{% if loop.first %} autofocus{% endif %}>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <p class="t-small t-muted">{{ _("The question expires at {time}.", time=t.time_of(question.expires_at)) }}</p>
+    <div class="actions actions-end">
+      <button class="btn btn-secondary" type="submit" formaction="/accounts/{{ account.id }}/login/{{ question.id }}/cancel" formnovalidate>{{ _("Cancel") }}</button>
+      <button class="btn" type="submit">{{ _("I have validated") if login.app else _("Send") }}</button>
+    </div>
+  </form>
+  {% elif login.state == "running" %}
+  <h2 class="t-section" id="login-title">{{ _("Connecting to the website…") }}</h2>
+  <p role="status">{{ _("Its questions appear here. You can close this window: the synchronisation goes on in the background.") }}</p>
+  <div class="actions actions-end"><a class="btn btn-secondary" href="/accounts/{{ account.id }}">{{ _("Close") }}</a></div>
+  {% else %}
+  {% if account.status.value == "ok" %}
+  <h2 class="t-section" id="login-title">{{ _("Connected") }}</h2>
+  <div class="alert alert-success" role="status"><p>{{ _("The website accepted the login and the synchronisation is done. The next scheduled collections reuse this session as long as the website accepts it.") }}</p></div>
+  {% else %}
+  <h2 class="t-section" id="login-title">{{ _("Not connected") }}</h2>
+  <div class="alert alert-error" role="alert"><p>{{ account.status_message or _("The login did not succeed.") }}</p></div>
+  {% endif %}
+  <div class="actions actions-end">
+    <a class="btn btn-secondary" href="/accounts/{{ account.id }}">{{ _("Close") }}</a>
+    {% if account.status.value != "ok" and not login.needs_secrets %}
+    <form class="inline-form" method="post" action="/accounts/{{ account.id }}/login">{{ m.csrf() }}<button class="btn" type="submit">{{ _("Try again") }}</button></form>
+    {% endif %}
+  </div>
+  {% endif %}
+  <p class="t-small t-muted">{{ _("Your answers are never saved. The session obtained is stored encrypted, then reused for the next collections.") }}</p>
+</div>

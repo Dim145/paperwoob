@@ -24,6 +24,7 @@ from paperwoob.auth import users
 from paperwoob.auth.install import InstallToken
 from paperwoob.auth.ratelimit import RateLimiter
 from paperwoob.config import Settings
+from paperwoob.interactions import InteractionBroker
 from paperwoob.messages import N_
 from paperwoob.sync.runner import SyncRunner
 from paperwoob.vault import Vault
@@ -94,6 +95,7 @@ def create_app(
         templates=build_templates(),
         limiter=limiter or RateLimiter(),
         install_token=InstallToken(),
+        interactions=InteractionBroker(engine),
         runner=runner,
     )
 
@@ -102,6 +104,7 @@ def create_app(
         with Session(engine) as session:
             if not users.admin_exists(session):
                 services.install_token.ensure()  # EF-01: logged at start-up
+        services.interactions.clear_stale()
         if services.runner is None:
             services.runner = SyncRunner(settings, engine, vault)
         if schedule:

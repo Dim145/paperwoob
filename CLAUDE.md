@@ -84,7 +84,7 @@ design tokens).
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), reviewed |
-| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | in progress (steps 1–2 done 2026-11-30) |
+| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | in progress (steps 1–3 done 2026-11-30) |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
 ## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
@@ -333,9 +333,10 @@ J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
    environment or the settings (encrypted), events toggled one by one, test
    button, no personal data, links from `PAPERWOOB_BASE_URL` (EF-70..72,
    ES-42). `paperwoob.notifications`.
-3. Interactive login (Figma 6:97): "Log in" button, questions with fields or
-   app validation, expiry after 10 minutes, answers never stored
-   (EF-50..54).
+3. **Done (2026-11-30).** Interactive login (Figma 6:97): "Log in" button,
+   questions with fields or app validation, expiry after 10 minutes,
+   answers never stored (EF-50..54). `paperwoob.interactions`,
+   `web/routes/account_login.py`.
 4. Token API: tokens on the security page (shown once, hashed, prefix,
    revocable, re-authentication), `POST /api/v1/sync`,
    `POST /api/v1/accounts/{id}/sync`, `GET /api/v1/runs/{id}`, rate
@@ -383,6 +384,21 @@ J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
   requests honour `HTTPS_PROXY` like the rest.
 - The test button sends to the saved addresses only, 5 tests then a
   progressive lockout (shared limiter).
+- Interactive login: "Log in" queues an ordinary (manual) run with an
+  interaction handler; the login window polls the server every 2 s (HTMX)
+  until a question or the end of the run; the page behind it is `inert`.
+  A question is stored (kind, website message, field specs) only while a
+  run waits for it; answers stay in memory (`InteractionBroker`) and are
+  only audited as "answered". Unanswered questions expire after 10 minutes,
+  cancelled ones at once; both end the run with "login required". Rows left
+  by a previous process are deleted at start-up.
+- The worker's wall-clock limit is paused while a question waits (at least
+  2 minutes are left after an answer); its CPU limit is unchanged.
+- A refused answer (invalid credentials whose bad fields are all fields the
+  website asked during the run) gives "login required", not "invalid
+  credentials" (the fake module and real modules report a wrong code so).
+- The login button replaces "Synchronise now" when the account needs a
+  login; otherwise it sits in the account card ("Interactive login").
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

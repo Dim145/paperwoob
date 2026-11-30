@@ -6,6 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from paperwoob.web.routes import (
+    account_login,
     accounts,
     auth,
     dashboard,
@@ -21,6 +22,7 @@ ROUTERS: list[APIRouter] = [
     setup.router,
     dashboard.router,
     accounts.router,
+    account_login.router,
     history.router,
     modules_pages.router,
     settings_pages.router,

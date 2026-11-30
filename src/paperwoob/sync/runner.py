@@ -3,8 +3,9 @@
 Synchronisations run in a small thread pool, at most
 ``PAPERWOOB_MAX_CONCURRENT_SYNCS`` at a time (EF-35); the per-account lock of
 the engine still guarantees that an account never runs twice. Runs started
-here are non-interactive: a site asking for a code moves the account to
-"login required" (the interactive flow arrives with EF-51).
+here are non-interactive unless an interaction handler is given: a site
+asking for a code then moves the account to "login required" (EF-50), and
+the "Log in" button runs it interactively (EF-51).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from paperwoob.sync.engine import SyncBusy, SyncEngine, SyncRefused
 from paperwoob.sync.paperless_sink import PaperlessSink
 from paperwoob.sync.sinks import DiagnosticSink, Sink
 from paperwoob.vault import Vault
+from paperwoob.worker.client import InteractionHandler
 
 logger = logging.getLogger(__name__)
 
@@ -83,8 +85,12 @@ class SyncRunner:
         asked_secrets: dict[str, str] | None = None,
         diagnostic: bool = False,
         capture_http: bool = False,
+        interaction_handler: InteractionHandler | None = None,
     ) -> Future[None] | None:
-        """Queue a run; returns None when this account is already queued."""
+        """Queue a run; returns None when this account is already queued.
+
+        With ``interaction_handler`` the run is interactive (EF-51): the
+        website's questions go to the handler instead of failing the run."""
         with self._lock:
             if account_name in self._queued:
                 return None
@@ -100,6 +106,7 @@ class SyncRunner:
                 dict(asked_secrets or {}),
                 diagnostic=diagnostic,
                 capture_http=capture_http,
+                handler=interaction_handler,
             )
         except RuntimeError:  # pool shut down
             with self._lock:
@@ -115,6 +122,7 @@ class SyncRunner:
         *,
         diagnostic: bool = False,
         capture_http: bool = False,
+        handler: InteractionHandler | None = None,
     ) -> None:
         try:
             with ExitStack() as stack:
@@ -127,6 +135,7 @@ class SyncRunner:
                     asked_secrets=asked,
                     diagnostic=diagnostic,
                     capture_http=capture_http,
+                    interaction_handler=handler,
                 )
                 logger.info("run #%d finished: %s", report.run_id, report.status.value)
                 if report.diagnostic_archive is not None:

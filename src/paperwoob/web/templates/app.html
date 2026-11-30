@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <a class="skip-link" href="#main">{{ _("Skip to content") }}</a>
-<div class="shell">
+<div class="shell"{% block shell_attributes %}{% endblock %}>
   <header class="sidebar">
     <a class="brand" href="/">
       <span class="t-brand">paperwoob</span>
@@ -35,4 +35,5 @@
     {% block content %}{% endblock %}
   </main>
 </div>
+{% block overlay %}{% endblock %}
 {% endblock %}

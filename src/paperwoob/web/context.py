@@ -41,6 +41,7 @@ from paperwoob.web.middleware import VIA_TRUSTED_PROXY_KEY
 from paperwoob.web.workers import ModuleInfoCache
 
 if TYPE_CHECKING:
+    from paperwoob.interactions import InteractionBroker
     from paperwoob.notifications import Notifier
     from paperwoob.scheduler import Scheduler
     from paperwoob.sync.runner import SyncRunner
@@ -61,6 +62,8 @@ class Services:
     templates: Environment
     limiter: RateLimiter
     install_token: InstallToken
+    #: Questions of interactive logins waiting for an answer (EF-51).
+    interactions: InteractionBroker
     runner: SyncRunner | None = None
     scheduler: Scheduler | None = None
     notifier: Notifier | None = None
