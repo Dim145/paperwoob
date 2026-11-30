@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from paperwoob.web.routes import (
     account_login,
     accounts,
+    api,
     auth,
     dashboard,
     history,
@@ -27,4 +28,5 @@ ROUTERS: list[APIRouter] = [
     modules_pages.router,
     settings_pages.router,
     security_pages.router,
+    api.router,
 ]

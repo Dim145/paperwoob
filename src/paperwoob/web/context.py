@@ -30,7 +30,7 @@ from paperwoob import __version__, audit, settings_store
 from paperwoob.auth import sessions, users
 from paperwoob.auth.install import InstallToken
 from paperwoob.auth.pending import TTLStore
-from paperwoob.auth.ratelimit import RateLimiter
+from paperwoob.auth.ratelimit import RateLimiter, WindowLimiter
 from paperwoob.config import AuthMode, Settings
 from paperwoob.db.models import User, WebSession
 from paperwoob.vault import Vault
@@ -76,6 +76,9 @@ class Services:
     #: Account form in progress (secrets typed before a test), by opaque form key.
     drafts: TTLStore[Draft] = field(default_factory=lambda: TTLStore(900))
     modules: ModuleInfoCache = field(default_factory=ModuleInfoCache)
+    #: ES-23: synchronisations and reads allowed to each API token.
+    api_sync_budget: WindowLimiter = field(default_factory=lambda: WindowLimiter(10, 60))
+    api_read_budget: WindowLimiter = field(default_factory=lambda: WindowLimiter(120, 60))
 
 
 @dataclass(slots=True)

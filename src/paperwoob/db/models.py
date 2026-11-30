@@ -241,6 +241,10 @@ class Run(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     #: NULL for a global run. Runs are deleted with their account (EF-12).
     account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    #: The global run (EF-81) this account run belongs to.
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("runs.id", ondelete="CASCADE"), index=True
+    )
     trigger: Mapped[RunTrigger] = mapped_column(_enum(RunTrigger))
     mode: Mapped[RunMode] = mapped_column(_enum(RunMode), default=RunMode.NORMAL)
     status: Mapped[RunStatus] = mapped_column(_enum(RunStatus), default=RunStatus.QUEUED)

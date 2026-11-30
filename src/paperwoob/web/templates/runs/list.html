@@ -14,7 +14,7 @@
       {% for run in runs %}
       <tr>
         <th scope="row"><a href="/runs/{{ run.id }}">{{ _(run_modes[run.mode]) }} #{{ run.id }}</a></th>
-        <td data-label="{{ _('Account') }}">{{ names.get(run.account_id, "—") }}</td>
+        <td data-label="{{ _('Account') }}">{{ names.get(run.account_id, "—") if run.account_id else _("All the accounts") }}</td>
         <td data-label="{{ _('Started') }}" class="nowrap">{{ t.moment(run.started_at or run.created_at) }}</td>
         <td data-label="{{ _('Result') }}" class="t-small">{{ _("{imported} imported, {failed} failed", imported=run.counters.get("imported", 0), failed=run.counters.get("failed", 0)) }}</td>
         <td data-label="{{ _('Status') }}">{{ m.run_badge(run.status) }}</td>

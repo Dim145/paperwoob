@@ -84,7 +84,7 @@ design tokens).
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), reviewed |
-| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | in progress (steps 1–3 done 2026-11-30) |
+| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | in progress (steps 1–4 done 2026-11-30) |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
 ## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
@@ -337,10 +337,11 @@ J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
    questions with fields or app validation, expiry after 10 minutes,
    answers never stored (EF-50..54). `paperwoob.interactions`,
    `web/routes/account_login.py`.
-4. Token API: tokens on the security page (shown once, hashed, prefix,
-   revocable, re-authentication), `POST /api/v1/sync`,
+4. **Done (2026-11-30).** Token API: tokens on the security page (shown
+   once, hashed, prefix, revocable, re-authentication), `POST /api/v1/sync`,
    `POST /api/v1/accounts/{id}/sync`, `GET /api/v1/runs/{id}`, rate
-   limited, audited (EF-80..82, ES-04, ES-23, ES-30).
+   limited, audited (EF-80..82, ES-04, ES-23, ES-30). `paperwoob.api_tokens`,
+   `paperwoob.sync.batch`, `web/routes/api.py`.
 5. End-of-milestone review.
 
 ## Decisions taken during J5 (delegated by the maintainer)
@@ -399,6 +400,36 @@ J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
   credentials" (the fake module and real modules report a wrong code so).
 - The login button replaces "Synchronise now" when the account needs a
   login; otherwise it sits in the account card ("Interactive login").
+- API tokens: `pwb_` + 8 hex (the stored, unique `prefix`) + `_` + 32
+  random bytes in URL-safe base64; SHA-256 of the whole token stored (256
+  bits of entropy: no slow hash needed); unknown prefixes compared against a
+  dummy hash. 50 active tokens at most. Shown once on a page rendered by the
+  creation request (like recovery codes).
+- API runs are created `queued` before being handed to the runner (the API
+  answers with their id); a run that cannot start ends `cancelled` with the
+  reason in its log. `POST /api/v1/sync` creates a global run
+  (`account_id` NULL) whose children (`runs.parent_id`, migration 0007) are
+  the accounts a schedule would start (enabled, not waiting for a human, no
+  secret asked at each connection, not already queued); it ends with the
+  last child: succeeded, partial or failed, counters added up plus
+  `accounts`, `failed_accounts`, `cancelled_accounts`.
+- `POST /api/v1/accounts/{id}/sync` behaves like "Synchronise now": refused
+  (409) when the account is disabled, asks secrets at each connection or is
+  already queued; 503 while Paperless is not configured or its token is
+  refused. Errors are JSON (`{"error": ...}`), including 404/405 under
+  `/api/`.
+- ES-23 for the API: refused tokens count as failures per client address
+  (shared progressive limiter); each token may start 10 synchronisations
+  and read 120 times per minute (in-memory sliding window, 429 with
+  `Retry-After`).
+- ES-30: token creation, revocation, refusals and synchronisations are
+  audited (with the token prefix); reading a run only updates
+  `last_used_at` (a polling client would flood the audit trail).
+- At start-up the server closes runs left by the previous process: queued
+  ones are cancelled, ones started more than twice the worker time limit
+  ago fail (a recent one may belong to a command-line run), and global runs
+  end with their children.
+- A run waiting for an answer shows `waiting_interaction`.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

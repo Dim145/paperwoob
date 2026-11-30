@@ -77,12 +77,34 @@
       </div></div>
     </section>
 
-    <section class="section" aria-labelledby="tokens-title">
+    <section class="section" id="tokens" aria-labelledby="tokens-title">
       <div class="section-intro">
         <h2 class="t-section" id="tokens-title">{{ _("API tokens") }}</h2>
-        <p class="t-small t-muted">{{ _("Used by external tools to start a synchronisation.") }}</p>
+        <p class="t-small t-muted">{{ _("Used by external tools to start a synchronisation: POST /api/v1/sync, POST /api/v1/accounts/{id}/sync, then GET /api/v1/runs/{id}. Creating or revoking a token asks for your password again.") }}</p>
       </div>
-      <div class="card card-empty"><p>{{ _("The API and its tokens arrive in a later version.") }}</p></div>
+      <div class="card"><div class="rows">
+        {% for token in tokens %}
+        <div class="row row-center">
+          <div class="row-main{% if token.revoked_at %} row-muted{% endif %}">
+            <span class="row-line"><span class="t-strong">{{ token.name }}</span>{% if token.revoked_at %}{{ m.badge("Revoked", "neutral") }}{% endif %}</span>
+            <code class="t-small">{{ token.prefix }}_…</code>
+            <span class="t-small t-muted">{{ _("created {when}", when=t.relative(token.created_at, now)) }}, {% if token.last_used_at %}{{ _("last used {when}", when=t.relative(token.last_used_at, now)) }}{% else %}{{ _("never used") }}{% endif %}</span>
+          </div>
+          {% if not token.revoked_at %}
+          <form method="post" action="/security/tokens/{{ token.id }}/revoke">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("Revoke") }}</button></form>
+          {% endif %}
+        </div>
+        {% else %}
+        <p class="card-empty">{{ _("No token.") }}</p>
+        {% endfor %}
+        <div class="card-body">
+          <form class="form" method="post" action="/security/tokens">
+            {{ m.csrf() }}
+            {{ m.field_text("name", _("Name of a new token"), help=_("Where it is used, for example n8n."), required=true, attrs={"maxlength": "100"}) }}
+            <div class="actions"><button class="btn btn-secondary" type="submit">{{ _("Create a token") }}</button></div>
+          </form>
+        </div>
+      </div></div>
     </section>
   </div>
 

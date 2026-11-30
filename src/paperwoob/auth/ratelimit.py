@@ -88,3 +88,32 @@ class RateLimiter:
     def clear(self) -> None:
         with self._lock:
             self._states.clear()
+
+
+class WindowLimiter:
+    """At most ``limit`` events per ``period`` seconds for each key (API
+    budget per token, ES-23). In memory, like :class:`RateLimiter`."""
+
+    def __init__(
+        self, limit: int, period: float, *, clock: Callable[[], float] | None = None
+    ) -> None:
+        self.limit = limit
+        self.period = period
+        self._clock = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._events: OrderedDict[str, list[float]] = OrderedDict()
+
+    def hit(self, key: str) -> float:
+        """Record one event; returns 0, or the seconds to wait when refused."""
+        now = self._clock()
+        with self._lock:
+            events = [t for t in self._events.get(key, []) if now - t < self.period]
+            if len(events) >= self.limit:
+                self._events[key] = events
+                return max(self.period - (now - events[0]), 1.0)
+            events.append(now)
+            self._events[key] = events
+            self._events.move_to_end(key)
+            while len(self._events) > _MAX_KEYS:
+                self._events.popitem(last=False)
+            return 0.0

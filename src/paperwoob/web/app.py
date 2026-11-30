@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
@@ -15,7 +16,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
@@ -26,6 +27,7 @@ from paperwoob.auth.ratelimit import RateLimiter
 from paperwoob.config import Settings
 from paperwoob.interactions import InteractionBroker
 from paperwoob.messages import N_
+from paperwoob.sync import batch
 from paperwoob.sync.runner import SyncRunner
 from paperwoob.vault import Vault
 from paperwoob.web import ui
@@ -105,6 +107,12 @@ def create_app(
             if not users.admin_exists(session):
                 services.install_token.ensure()  # EF-01: logged at start-up
         services.interactions.clear_stale()
+        if schedule:
+            # The server's queue is gone with the previous process (EF-81).
+            stale = datetime.now(UTC) - 2 * settings.worker_timeout - timedelta(minutes=1)
+            closed = batch.abandon_unfinished(engine, stale)
+            if closed:
+                logger.info("closed %d run(s) left unfinished by the previous process", closed)
         if services.runner is None:
             services.runner = SyncRunner(settings, engine, vault)
         if schedule:
@@ -209,6 +217,9 @@ def _install_error_handlers(app: FastAPI, services: Services) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def on_http_error(request: Request, exc: StarletteHTTPException) -> Response:
+        if request.url.path.startswith("/api/"):
+            error = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "error")
+            return JSONResponse({"error": error}, status_code=exc.status_code)
         messages = {404: N_("Page not found."), 405: N_("Method not allowed.")}
         message = messages.get(exc.status_code, N_("The request could not be processed."))
         return _error_page(services, request, exc.status_code, message)

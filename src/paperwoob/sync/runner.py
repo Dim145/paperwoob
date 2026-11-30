@@ -25,6 +25,7 @@ from paperwoob.diagnostics import DiagnosticStore
 from paperwoob.enums import RunTrigger
 from paperwoob.paperless.client import PaperlessClient
 from paperwoob.paperless.target import resolve_target
+from paperwoob.sync import batch
 from paperwoob.sync.engine import SyncBusy, SyncEngine, SyncRefused
 from paperwoob.sync.paperless_sink import PaperlessSink
 from paperwoob.sync.sinks import DiagnosticSink, Sink
@@ -86,11 +87,14 @@ class SyncRunner:
         diagnostic: bool = False,
         capture_http: bool = False,
         interaction_handler: InteractionHandler | None = None,
+        run_id: int | None = None,
     ) -> Future[None] | None:
         """Queue a run; returns None when this account is already queued.
 
         With ``interaction_handler`` the run is interactive (EF-51): the
-        website's questions go to the handler instead of failing the run."""
+        website's questions go to the handler instead of failing the run.
+        ``run_id``: a queued run created beforehand (``paperwoob.sync.batch``),
+        which ends as cancelled if the run cannot start."""
         with self._lock:
             if account_name in self._queued:
                 return None
@@ -107,6 +111,7 @@ class SyncRunner:
                 diagnostic=diagnostic,
                 capture_http=capture_http,
                 handler=interaction_handler,
+                run_id=run_id,
             )
         except RuntimeError:  # pool shut down
             with self._lock:
@@ -123,6 +128,7 @@ class SyncRunner:
         diagnostic: bool = False,
         capture_http: bool = False,
         handler: InteractionHandler | None = None,
+        run_id: int | None = None,
     ) -> None:
         try:
             with ExitStack() as stack:
@@ -136,6 +142,7 @@ class SyncRunner:
                     diagnostic=diagnostic,
                     capture_http=capture_http,
                     interaction_handler=handler,
+                    run_id=run_id,
                 )
                 logger.info("run #%d finished: %s", report.run_id, report.status.value)
                 if report.diagnostic_archive is not None:
@@ -143,10 +150,18 @@ class SyncRunner:
                     report.diagnostic_archive = None
         except (SyncBusy, SyncRefused, NotConfigured) as exc:
             logger.warning("synchronisation not started: %s", exc)
+            if run_id is not None:
+                with Session(self.engine) as session:
+                    batch.cancel_queued(session, run_id, str(exc))
         except Exception:
             logger.exception("synchronisation failed unexpectedly")
         finally:
             asked.clear()
+            if run_id is not None:
+                try:
+                    batch.after_run(self.engine, run_id)
+                except Exception:
+                    logger.exception("run #%d could not be closed", run_id)
             with self._lock:
                 self._queued.discard(account_name)
             if self.after_run is not None:

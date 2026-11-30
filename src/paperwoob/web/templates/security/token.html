@@ -1,0 +1,17 @@
+{% extends "app.html" %}
+{% import "macros.html" as m with context %}
+{% block title %}{{ _("API token") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1 class="t-title">{{ _("Token “{name}” created", name=name) }}</h1>
+  <p class="t-summary">{{ _("Copy it now: it is shown only once. paperwoob only keeps a fingerprint of it.") }}</p>
+</div>
+<div class="card"><div class="card-body">
+  <div class="field">
+    <label for="new-token">{{ _("Token") }}</label>
+    <input id="new-token" class="mono" value="{{ token }}" readonly spellcheck="false" autocomplete="off">
+  </div>
+  <p class="t-small t-muted">{{ _("Send it in the Authorization header: Bearer followed by the token. It can only start synchronisations and read their state.") }}</p>
+  <div class="actions"><a class="btn" href="/security#tokens">{{ _("I copied it") }}</a></div>
+</div></div>
+{% endblock %}

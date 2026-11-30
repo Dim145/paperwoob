@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from starlette.responses import Response
 
-from paperwoob import settings_store
+from paperwoob import api_tokens, settings_store
 from paperwoob.auth import passwords, sessions, users
 from paperwoob.config import AuthMode, SandboxMode
 from paperwoob.db.models import AuditLog
@@ -30,6 +30,7 @@ MESSAGES: Final = {
     "totp_disabled": N_("Two-factor authentication disabled."),
     "totp_required": N_("Two-factor authentication is required on this instance."),
     "session_revoked": N_("Session revoked."),
+    "token_revoked": N_("Token revoked."),
 }
 
 #: Audit events shown with a readable name; others are shown as recorded.
@@ -58,6 +59,10 @@ AUDIT_EVENTS: Final = {
     "document.retry": N_("Document retried"),
     "document.ignore": N_("Document ignored"),
     "settings.secret_changed": N_("Secret setting changed"),
+    "api.token_created": N_("API token created"),
+    "api.token_revoked": N_("API token revoked"),
+    "api.sync": N_("Synchronisation started through the API"),
+    "api.auth_failed": N_("API token refused"),
 }
 
 
@@ -149,6 +154,7 @@ def overview(ctx: CtxDep) -> Response:
         isolation=_isolation(ctx),
         warnings=_warnings(ctx),
         trusted_proxies=[str(n) for n in ctx.settings.trusted_proxies],
+        tokens=api_tokens.listing(ctx.db),
         messages=MESSAGES,
     )
 
@@ -278,6 +284,31 @@ def revoke_session(ctx: CtxDep) -> Response:
             ctx.end_session()
             return ctx.redirect("/login")
     return ctx.redirect("/security?msg=session_revoked")
+
+
+# --------------------------------------------------------------------------- API tokens (ES-04)
+
+
+@router.post("/tokens")
+def create_token(ctx: CtxDep) -> Response:
+    """ES-24: needs a recent re-authentication; the token is shown once."""
+    require_reauth(ctx, "/security")
+    try:
+        row, token = api_tokens.create(ctx.db, ctx.form.get("name")[:500], actor=ctx.actor)
+    except api_tokens.TokenError:
+        ctx.db.rollback()
+        return ctx.redirect("/security#tokens")
+    ctx.db.commit()
+    return ctx.render("security/token.html", name=row.name, token=token)
+
+
+@router.post("/tokens/{token_id}/revoke")
+def revoke_token(ctx: CtxDep, token_id: int) -> Response:
+    """ES-24: needs a recent re-authentication."""
+    require_reauth(ctx, "/security")
+    if api_tokens.revoke(ctx.db, token_id, actor=ctx.actor):
+        ctx.db.commit()
+    return ctx.redirect("/security?msg=token_revoked#tokens")
 
 
 # --------------------------------------------------------------------------- audit log

@@ -193,12 +193,37 @@ def status_after_error(kind: ErrorKind, previous: AccountStatus, consecutive: in
     return previous if previous is not AccountStatus.SYNCING else AccountStatus.OK
 
 
-def _remembering(handler: InteractionHandler, keys: set[str]) -> InteractionHandler:
-    """Note the fields the website asked for during an interactive run."""
+def _start_run(
+    session: Session, account: Account, trigger: RunTrigger, mode: RunMode, run_id: int | None
+) -> Run:
+    """The run row, created now or queued beforehand (API). Commits."""
+    queued = session.get(Run, run_id) if run_id is not None else None
+    run = queued if queued is not None and queued.account_id == account.id else Run()
+    run.account_id = account.id
+    run.trigger = trigger
+    run.mode = mode
+    run.status = RunStatus.RUNNING
+    run.started_at = _now()
+    session.add(run)
+    session.commit()
+    return run
+
+
+def _remembering(
+    handler: InteractionHandler, keys: set[str], session: Session, run: Run
+) -> InteractionHandler:
+    """Note the fields the website asked for during an interactive run; the
+    run shows "waiting for an answer" meanwhile."""
 
     def ask(question: Question) -> dict[str, str] | None:
         keys.update(f.key for f in question.fields)
-        return handler(question)
+        run.status = RunStatus.WAITING_INTERACTION
+        session.commit()
+        try:
+            return handler(question)
+        finally:
+            run.status = RunStatus.RUNNING
+            session.commit()
 
     return ask
 
@@ -308,30 +333,26 @@ class SyncEngine:
         asked_secrets: dict[str, str] | None = None,
         diagnostic: bool = False,
         capture_http: bool = False,
+        run_id: int | None = None,
     ) -> SyncReport:
         """Run one account. ``diagnostic`` (WM-60): a simulation with woob DEBUG
         logs and, with ``capture_http``, an HTTP capture; returned as a cleaned
-        archive in the report."""
+        archive in the report. ``run_id``: a queued run created beforehand
+        (the API answers with its id at once, EF-81)."""
         dry_run = dry_run or diagnostic
         with Session(self.engine, expire_on_commit=False) as session:
             accounts = AccountService(session, self.vault)
             account = accounts.get(account_name)
             self._preflight(session, accounts, account, asked_secrets or {})
             previous = self._acquire(session, account)
-            run = Run(
-                account_id=account.id,
-                trigger=trigger,
-                mode=_run_mode(dry_run=dry_run, diagnostic=diagnostic),
-                status=RunStatus.RUNNING,
-                started_at=_now(),
+            run = _start_run(
+                session, account, trigger, _run_mode(dry_run=dry_run, diagnostic=diagnostic), run_id
             )
-            session.add(run)
-            session.commit()
             report = SyncReport(run_id=run.id, status=RunStatus.RUNNING)
             log: list[str] = []
             asked_keys: set[str] = set()
             if interaction_handler is not None:
-                interaction_handler = _remembering(interaction_handler, asked_keys)
+                interaction_handler = _remembering(interaction_handler, asked_keys, session, run)
             try:
                 self._run(
                     session,

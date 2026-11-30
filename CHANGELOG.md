@@ -42,6 +42,16 @@ uses [Semantic Versioning](https://semver.org/).
   "credentials refused". The worker's time limit is paused while a question
   waits. The session obtained is reused by the next scheduled runs (EF-53);
   a CAPTCHA puts the account in "action needed" with an explanation (EF-54).
+- Token API (EF-80 to EF-82): `POST /api/v1/sync` (every account a
+  schedule would start, as one global run), `POST /api/v1/accounts/{id}/sync`
+  and `GET /api/v1/runs/{id}`, with `Authorization: Bearer` and a token of
+  scope `sync`. The answer comes at once with the run id; run states carry
+  ids, statuses, dates and counters only. Tokens (ES-04) are created and
+  revoked on the security page (re-authentication), shown once, stored as a
+  SHA-256, identified by their `pwb_…` prefix; refused tokens are blocked
+  progressively per address, and each token has a budget per minute
+  (ES-23); use is audited (ES-30). Migration 0007: `runs.parent_id`.
+- Runs left queued or running by a previous process are closed at start-up.
 - New runtime dependency: Apprise (spec 3.2), with markdown, PyYAML,
   requests-oauthlib and oauthlib (about 16 MB, mostly Apprise's service
   plugins).
