@@ -207,6 +207,27 @@ cross-checks the pinned keyring SHA-256 against real signed artefacts.
   with `ERRSIG`/`NO_PUBKEY` for unknown keys. paperwoob accepts a result only
   with exit code 0, no error keyword, one `GOODSIG` and `VALIDSIG` per
   `NEWSIG`, and a document signature class (`00`/`01`).
+- **Index contents** (official index of 2026-09-09, 295 sections):
+  `capabilities` also lists base classes (`BasePasteModule`), not only
+  `Cap*` names; one module name starts with a digit (`750g`), which
+  paperwoob's module-name rule refuses (not a document module); `woob_spec`
+  values are `~=3.2`, `~=3.4`, `~=3.5`, `~=3.6`, `>=3.5` or empty, all
+  compatible with 3.7; 63 modules implement `CapDocument`. Dependencies
+  are common (`ameli` → `franceconnect`, banks → `linebourse`…): paperwoob
+  installs missing dependencies first, like woob.
+- The index `DEFAULT` values are inherited by every module section
+  (`configparser`): a module without `maintainer` shows the repository's.
+- **Tarball layout** (`bouygues.tar.gz`, 13 KiB): one top directory named
+  after the module, regular files and directories only, directory mode
+  `drwxr-sr-x` (setgid), owner `rom1`, plus an empty `__pycache__/`.
+  paperwoob only accepts members below `<name>/`, refuses links and special
+  files, drops `__pycache__`/`*.pyc`, extracts with the `data` filter and
+  sets modes to 0700/0600.
+- The tarball URL is not versioned (`<name>.tar.gz` is always the latest):
+  paperwoob refreshes the signed index right before downloading, to record
+  the version installed. The integrity manifest covers **every** file,
+  `__pycache__` included, because Python can load bytecode without checking
+  the source.
 
 ## Still to verify
 

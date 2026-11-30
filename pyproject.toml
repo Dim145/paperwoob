@@ -27,6 +27,7 @@ dependencies = [
     "fastapi>=0.120",     # web framework (spec 3.2)
     "httpx>=0.28",        # Paperless API client: timeouts, TLS verification (spec 3.2)
     "jinja2>=3.1.6",
+    "packaging>=23",      # woob_spec checks exactly as woob does (already required by woob)
     "pyotp>=2.9",
     "segno>=1.6",
     "sqlalchemy>=2.0.40", # ORM / SQLite access (spec 3.2)

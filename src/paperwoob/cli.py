@@ -111,7 +111,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Fast path: probed every 30 s, must not import the whole application.
         return _cmd_healthcheck(argparse.Namespace())
     args = build_parser().parse_args(arguments)
-    if args.func.__module__ in {"paperwoob.cli_commands", "paperwoob.cli_paperless"}:
+    if args.func.__module__ in {
+        "paperwoob.cli_commands",
+        "paperwoob.cli_paperless",
+        "paperwoob.cli_modules",
+    }:
         return _run_admin(args)
     result: int = args.func(args)
     return result

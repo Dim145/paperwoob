@@ -83,7 +83,7 @@ design tokens).
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
-| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (step 1 done 2026-11-30) |
+| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (steps 1–3 done 2026-11-30) |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
@@ -148,11 +148,17 @@ The maintainer asked for one step at a time, with a pause after each.
    SHA-256 differs from the pinned one, refuse everything without `gpgv`.
    Nothing is written to the database yet: recording `keyring_rejected`
    events and repository state belongs to step 2.
-2. Catalogue (WM-20): parse the index (bounded, untrusted), store in
-   `repositories`/`modules`, mark modules whose `woob_spec` excludes the core.
-3. Install/update (WM-21..26): download tarball + `.sig`, `gpgv` check,
-   extract with the `data` filter in staging, integrity manifest (SHA-256 per
-   file), keep the previous archive, atomic swap, `module_events` + audit.
+2. **Done (2026-11-30).** Catalogue (WM-20): parse the index (bounded,
+   untrusted), store in `repositories`/`catalogue_entries` (migration 0003),
+   mark modules whose `woob_spec` excludes the core. `modules/index.py`,
+   `modules/catalogue.py`; CLI `paperwoob module refresh|list`.
+3. **Done (2026-11-30).** Install/update (WM-21..26): download tarball +
+   `.sig`, `gpgv` check, extract with the `data` filter in staging,
+   integrity manifest (SHA-256 per file), keep the previous archive, atomic
+   swap, `module_events` + audit. `modules/installer.py`; CLI
+   `paperwoob module install`. Checked in the hardened image with the
+   official `ameli` (+ `franceconnect`) and `bouygues`, then
+   `module describe` in a confined worker.
 4. Freeze, rollback, update policy (`auto`/`notify`/`off`, per module),
    integrity re-check before each worker start (`module_tampered`).
 5. Parameter evolution (WM-34): compare declared fields before/after an
@@ -172,6 +178,26 @@ The maintainer asked for one step at a time, with a pause after each.
   private temporary home and a timeout, but without Landlock. Possible
   hardening: start it through a small wrapper applying limits and Landlock
   (read-only temporary directory, no network) before `exec`.
+- The catalogue lives in a new `catalogue_entries` table (one row per
+  repository and module) instead of `modules`, so that several repositories
+  can offer the same module (WM-14: highest `priority` wins, then the most
+  recently added repository). `modules` only holds installed modules.
+- A signed index whose `update` is older than the last accepted one is
+  refused (replay of a stale index hiding updates).
+- Keyring rejections are recorded in `module_events` with the module name
+  `*` (repository-wide), plus the audit trail.
+- Installing a module installs its missing dependencies first (like woob);
+  already installed dependencies are not updated. Reinstalling the same
+  version is allowed (repair) and recorded as `install`.
+- Archives of the current and previous version only are kept in
+  `/data/woob/archives/<module>/`.
+- The integrity manifest covers every file, `__pycache__` included (Python
+  may load bytecode without checking the source); installation drops
+  `__pycache__` and `*.pyc` from archives.
+- The swap is two renames, not a single atomic operation: an interrupted
+  swap is repaired at the next installation, and a crash after the swap but
+  before the database commit shows up as tampering (fail safe). Linux
+  `renameat2(RENAME_EXCHANGE)` could make it atomic if wanted.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

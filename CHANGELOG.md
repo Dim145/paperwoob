@@ -15,6 +15,25 @@ uses [Semantic Versioning](https://semver.org/).
   requires a valid signature of the index — which woob itself never checks.
   Nothing is downloaded when `gpgv` is missing. Repository downloads honour
   `HTTPS_PROXY`/`ALL_PROXY` like the workers (ES-51).
+- Catalogue (WM-20, WM-14, WM-02): the verified index is parsed defensively
+  (bounded, every value validated, invalid sections skipped) and stored per
+  repository in the new `catalogue_entries` table (migration 0003); the
+  enabled repository with the highest priority wins for a module; modules
+  whose `woob_spec` excludes the woob core are marked as needing another
+  woob version. A signed index older than the last one accepted is refused
+  (replay), and keyring rejections are recorded in `module_events` and the
+  audit trail.
+- Installation and update (WM-21..27): `paperwoob module refresh|list|install`.
+  Each module tarball is verified with `gpgv` before being read, its members
+  are checked while streaming (only files and directories below the module
+  directory, bounded count and sizes), it is extracted with the `data`
+  filter into a staging area on `/data`, the integrity manifest (SHA-256 of
+  every file) is stored, the current and previous archives are kept for
+  rollback, and directories are swapped with renames (an interrupted swap is
+  repaired at the next installation). Missing dependencies are installed
+  first; one installation runs at a time across processes.
+- `packaging` is now a declared dependency (already required by woob) to
+  evaluate `woob_spec` exactly as woob does.
 
 ### Added — J3 (web interface and its security base)
 

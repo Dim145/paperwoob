@@ -1,0 +1,213 @@
+"""Module catalogue: signed indexes stored per repository (WM-20, WM-14).
+
+A refresh downloads and verifies a repository index
+(:mod:`paperwoob.modules.repository`), parses it
+(:mod:`paperwoob.modules.index`) and replaces that repository's catalogue
+entries. Installed modules (rows of ``modules``) then get the version offered
+by the repository that wins for them: the enabled repository with the highest
+priority, the most recently added one on a tie — woob's "last line of
+``sources.list`` wins", made explicit.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from paperwoob import audit
+from paperwoob.config import Settings
+from paperwoob.db.models import CatalogueEntry, Module, ModuleEvent, Repository
+from paperwoob.db.types import utcnow
+from paperwoob.enums import ModuleEventKind, ModuleStatus, RepositoryKind
+from paperwoob.module_paths import woob_core_version
+from paperwoob.modules.gpg import SignatureError
+from paperwoob.modules.index import IndexFormatError, ParsedIndex, parse_index
+from paperwoob.modules.repository import (
+    KeyringRejectedError,
+    RepositoryClient,
+    RepositoryError,
+    RepositoryUntrustedError,
+    SignatureVerifier,
+    SignedIndex,
+    fetch_signed_index,
+    official_repository_url,
+)
+
+#: Marker used in ``module_events.module`` for repository-wide events.
+REPOSITORY_WIDE = "*"
+_MAX_ERROR = 1000
+
+
+@dataclass(frozen=True, slots=True)
+class RefreshResult:
+    repository_id: int
+    url: str
+    index: SignedIndex = field(repr=False)
+    parsed: ParsedIndex = field(repr=False)
+    changed: bool
+
+    @property
+    def compatible(self) -> int:
+        return sum(1 for entry in self.parsed.entries if entry.compatible)
+
+
+@dataclass(frozen=True, slots=True)
+class Offer:
+    """The catalogue entry that wins for a module name, and its repository."""
+
+    entry: CatalogueEntry
+    repository: Repository
+
+
+def ensure_official_repository(session: Session, settings: Settings) -> Repository:
+    url = official_repository_url()
+    repository = session.scalar(select(Repository).where(Repository.url == url))
+    if repository is None:
+        repository = Repository(url=url, kind=RepositoryKind.SIGNED, priority=0, enabled=True)
+        session.add(repository)
+    # The pin of the image (or PAPERWOOB_WOOB_KEYRING_FINGERPRINT) is authoritative.
+    repository.keyring_fingerprint = settings.woob_keyring_fingerprint
+    session.flush()
+    return repository
+
+
+def _pinned_fingerprint(repository: Repository, settings: Settings) -> str:
+    if repository.url == official_repository_url():
+        return settings.woob_keyring_fingerprint
+    if repository.kind is not RepositoryKind.SIGNED or not repository.keyring_fingerprint:
+        raise RepositoryUntrustedError(f"{repository.url}: no pinned keyring")
+    return repository.keyring_fingerprint
+
+
+def _fail(session: Session, repository: Repository, message: str) -> None:
+    repository.last_error = message[:_MAX_ERROR]
+    session.commit()
+
+
+def refresh_repository(
+    session: Session,
+    settings: Settings,
+    repository: Repository,
+    *,
+    actor: str,
+    client: RepositoryClient | None = None,
+    verifier: SignatureVerifier | None = None,
+) -> RefreshResult:
+    """Fetch, verify and store one repository index. Commits the session."""
+    if repository.kind is not RepositoryKind.SIGNED:
+        raise RepositoryError(f"{repository.url}: only signed repositories can be refreshed")
+    if not repository.enabled:
+        raise RepositoryError(f"{repository.url}: repository disabled")
+    url = repository.url
+    try:
+        signed = fetch_signed_index(
+            url, _pinned_fingerprint(repository, settings), client=client, verifier=verifier
+        )
+        parsed = parse_index(signed.data, woob_core_version())
+        if repository.index_update is not None and parsed.update < repository.index_update:
+            raise RepositoryUntrustedError(
+                f"{url}: index dated {parsed.update} is older than the one already "
+                f"accepted ({repository.index_update}): possible replay, refused"
+            )
+    except KeyringRejectedError as exc:
+        details = {"repository": url, "presented": exc.presented, "expected": exc.expected}
+        session.add(
+            ModuleEvent(
+                module=REPOSITORY_WIDE,
+                event=ModuleEventKind.KEYRING_REJECTED,
+                actor=actor,
+                details=details,
+            )
+        )
+        audit.record(
+            session, "repository.keyring_rejected", actor=actor, target=url, details=details
+        )
+        _fail(session, repository, str(exc))
+        raise
+    except RepositoryUntrustedError as exc:
+        audit.record(
+            session, "repository.untrusted", actor=actor, target=url, details={"error": str(exc)}
+        )
+        _fail(session, repository, str(exc))
+        raise
+    except IndexFormatError as exc:
+        _fail(session, repository, f"{url}: {exc}")
+        raise RepositoryError(f"{url}: {exc}") from None
+    except (RepositoryError, SignatureError) as exc:
+        _fail(session, repository, str(exc))
+        raise
+
+    changed = repository.index_sha256 != signed.sha256
+    _store_entries(session, repository, parsed)
+    repository.name = parsed.name
+    repository.index_update = parsed.update
+    repository.index_sha256 = signed.sha256
+    repository.obsolete = parsed.obsolete
+    repository.last_index_update = utcnow()
+    repository.last_error = None
+    session.flush()
+    update_module_states(session)
+    session.commit()
+    return RefreshResult(
+        repository_id=repository.id, url=url, index=signed, parsed=parsed, changed=changed
+    )
+
+
+def _store_entries(session: Session, repository: Repository, parsed: ParsedIndex) -> None:
+    existing = {
+        entry.name: entry
+        for entry in session.scalars(
+            select(CatalogueEntry).where(CatalogueEntry.repository_id == repository.id)
+        )
+    }
+    seen: set[str] = set()
+    for item in parsed.entries:
+        seen.add(item.name)
+        entry = existing.get(item.name)
+        if entry is None:
+            entry = CatalogueEntry(repository_id=repository.id, name=item.name)
+            session.add(entry)
+        entry.version = item.version
+        entry.capabilities = list(item.capabilities)
+        entry.dependencies = list(item.dependencies)
+        entry.description = item.description
+        entry.maintainer = item.maintainer
+        entry.license = item.license
+        entry.woob_spec = item.woob_spec
+        entry.compatible = item.compatible
+    for name, entry in existing.items():
+        if name not in seen:
+            session.delete(entry)
+
+
+def offers(session: Session) -> dict[str, Offer]:
+    """The winning catalogue entry of every module name (WM-14)."""
+    rows = session.execute(
+        select(CatalogueEntry, Repository)
+        .join(Repository, CatalogueEntry.repository_id == Repository.id)
+        .where(Repository.enabled.is_(True))
+        .order_by(Repository.priority, Repository.id)
+    )
+    result: dict[str, Offer] = {}
+    for entry, repository in rows:
+        result[entry.name] = Offer(entry, repository)
+    return result
+
+
+def update_module_states(session: Session) -> None:
+    """Recompute ``available_version`` and ``status`` of installed modules."""
+    winners = offers(session)
+    for module in session.scalars(select(Module)):
+        offer = winners.get(module.name)
+        available = offer.entry.version if offer and offer.entry.compatible else None
+        module.available_version = available
+        if module.status in {ModuleStatus.TAMPERED, ModuleStatus.ERROR}:
+            continue
+        if module.installed_version is None:
+            module.status = ModuleStatus.NOT_INSTALLED
+        elif available is not None and int(available) > int(module.installed_version):
+            module.status = ModuleStatus.UPDATE_AVAILABLE
+        else:
+            module.status = ModuleStatus.UP_TO_DATE

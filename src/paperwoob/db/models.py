@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Date,
     Enum,
     ForeignKey,
@@ -22,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -312,9 +314,42 @@ class Repository(Base):
     #: SHA-256 of the accepted keyring (WM-10); NULL for unsigned local repositories.
     keyring_fingerprint: Mapped[str | None] = mapped_column(String(64))
     enabled: Mapped[bool] = mapped_column(default=True)
+    #: WM-14: when a module is in several repositories, the highest priority
+    #: wins (woob: the last line of ``sources.list`` wins).
     priority: Mapped[int] = mapped_column(default=0)
+    #: Time of the last index accepted.
     last_index_update: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    name: Mapped[str | None] = mapped_column(String(64))
+    #: ``update`` value of the last index accepted (``YYYYmmddHHMM``); an
+    #: older signed index is refused (replay of a stale index).
+    index_update: Mapped[int | None] = mapped_column(BigInteger)
+    index_sha256: Mapped[str | None] = mapped_column(String(64))
+    #: The index says that this woob core no longer receives updates.
+    obsolete: Mapped[bool] = mapped_column(default=False, server_default=false())
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class CatalogueEntry(Base):
+    """One module of one repository index (WM-20), from verified bytes only."""
+
+    __tablename__ = "catalogue_entries"
+    __table_args__ = (UniqueConstraint("repository_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    repository_id: Mapped[int] = mapped_column(
+        ForeignKey("repositories.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(64))
+    version: Mapped[str] = mapped_column(String(32))
+    capabilities: Mapped[list[str]]
+    dependencies: Mapped[list[str]]
+    description: Mapped[str] = mapped_column(String(500))
+    maintainer: Mapped[str] = mapped_column(String(500))
+    license: Mapped[str] = mapped_column(String(500))
+    woob_spec: Mapped[str] = mapped_column(String(500))
+    #: False when ``woob_spec`` excludes the woob core of this image (WM-02).
+    compatible: Mapped[bool]
 
 
 class Module(Base):
@@ -342,7 +377,10 @@ class Module(Base):
 
 
 class ModuleEvent(Base):
-    """Module history (WM-27). Not a foreign key: history outlives the module."""
+    """Module history (WM-27). Not a foreign key: history outlives the module.
+
+    Repository-wide events (``keyring_rejected``) use the module name ``*``.
+    """
 
     __tablename__ = "module_events"
 

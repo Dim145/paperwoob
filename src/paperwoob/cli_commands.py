@@ -33,6 +33,9 @@ from paperwoob.module_paths import (
     resolve_module_dir,
     validate_module_name,
 )
+from paperwoob.modules.gpg import SignatureError
+from paperwoob.modules.installer import ModuleInstallError
+from paperwoob.modules.repository import RepositoryError
 from paperwoob.paperless.client import PaperlessError
 from paperwoob.providers.base import ConfigField, FieldKind, ModuleInfo, ProviderError, Question
 from paperwoob.storage import StorageError, prepare_data_dir
@@ -415,6 +418,10 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     describe.add_argument("module")
     describe.set_defaults(func=cmd_module_describe)
 
+    from paperwoob.cli_modules import register as register_modules  # noqa: PLC0415
+
+    register_modules(module_cmds)
+
     account = commands.add_parser("account", help="manage accounts")
     account_cmds = account.add_subparsers(dest="account_command", required=True)
     add = account_cmds.add_parser("add", parents=[modules_dir], help="create an account")
@@ -474,6 +481,9 @@ def run(func: argparse.Namespace) -> int:
         print(printable(f"error: {exc}"), file=sys.stderr)  # noqa: T201
         return 1
     except (AccountError, ProviderError, VaultError, PaperlessError) as exc:
+        print(printable(f"error: {exc}"), file=sys.stderr)  # noqa: T201
+        return 1
+    except (RepositoryError, SignatureError, ModuleInstallError) as exc:
         print(printable(f"error: {exc}"), file=sys.stderr)  # noqa: T201
         return 1
     return result
