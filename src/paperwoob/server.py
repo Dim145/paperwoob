@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import sys
 
 import uvicorn
@@ -21,6 +20,7 @@ from paperwoob.db.engine import create_db_engine
 from paperwoob.db.migrate import MigrationError, upgrade_to_head
 from paperwoob.hardening import harden_process, is_linux
 from paperwoob.logging_setup import configure_logging, registry
+from paperwoob.modules.gpg import find_gpgv
 from paperwoob.reaper import OrphanReaper
 from paperwoob.sandbox.landlock import abi_version
 from paperwoob.storage import StorageError, prepare_data_dir
@@ -104,7 +104,7 @@ def serve() -> int:
     # 4. Signature checks of woob modules need gpgv (CT-02). Without it woob
     # silently skips verification, so its absence is reported loudly; module
     # installation refuses to proceed without it.
-    if shutil.which("gpgv") is None and shutil.which("gpgv2") is None:
+    if find_gpgv() is None:
         logger.error("gpgv not found: woob module signatures cannot be verified")
 
     # 5. Worker isolation level (ES-14, shown in the interface by EF-66).

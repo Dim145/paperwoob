@@ -188,6 +188,25 @@ cross-checks the pinned keyring SHA-256 against real signed artefacts.
 - A previously signed repository cannot become unsigned
   (`RepositoryUnavailable`), and an `obsolete` index means the core is too
   old.
+- **The index is signed but woob never checks it** (verified 2026-11-30):
+  the official repository serves `modules.list.sig` (310 bytes), which
+  verifies with `gpgv` against the pinned keyring (signing key
+  `F27DB41B7301A41E90CECE2FF1AE6C086B34DC6D`), yet `retrieve_index()` only
+  downloads `modules.list`. paperwoob requires and checks this signature
+  (`paperwoob.modules.repository`), so a tampered index cannot advertise
+  versions or `woob_spec` values.
+- `updates.woob.tech` also answers over plain HTTP without redirecting to
+  HTTPS: paperwoob only accepts `https://` repository URLs and refuses
+  redirects.
+- `trusted.gpg.sig` is a signature of the keyring by itself (by the previous
+  keyring after a key update). With the SHA-256 pin it adds nothing to trust;
+  paperwoob still checks it, which proves that `gpgv` works with the keyring
+  before any index is accepted.
+- `gpgv` refuses a complete signed message given as a detached signature
+  ("not a detached signature", exit 2), and reports `NEWSIG` per signature
+  with `ERRSIG`/`NO_PUBKEY` for unknown keys. paperwoob accepts a result only
+  with exit code 0, no error keyword, one `GOODSIG` and `VALIDSIG` per
+  `NEWSIG`, and a document signature class (`00`/`01`).
 
 ## Still to verify
 

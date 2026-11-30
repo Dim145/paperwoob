@@ -83,7 +83,7 @@ design tokens).
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
-| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | next |
+| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (step 1 done 2026-11-30) |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
@@ -137,13 +137,17 @@ design tokens).
 - Interface language is a global setting (single administrator).
 - Semgrep: two non-applicable registry rules excluded in `scripts/semgrep.sh`.
 
-## J4 plan (prepared 2026-11-29, not started)
+## J4 plan (prepared 2026-11-29, started 2026-11-30)
 
 Facts in `docs/woob-notes.md` ("Repositories, index and installation").
+The maintainer asked for one step at a time, with a pause after each.
 
-1. `paperwoob.modules` package: fetch `modules.list` and `trusted.gpg(.sig)`
+1. **Done (2026-11-30).** `paperwoob.modules` package (`gpg.py`,
+   `repository.py`): fetch `modules.list` and `trusted.gpg(.sig)`
    with httpx (no woob browser in the main process), refuse a keyring whose
    SHA-256 differs from the pinned one, refuse everything without `gpgv`.
+   Nothing is written to the database yet: recording `keyring_rejected`
+   events and repository state belongs to step 2.
 2. Catalogue (WM-20): parse the index (bounded, untrusted), store in
    `repositories`/`modules`, mark modules whose `woob_spec` excludes the core.
 3. Install/update (WM-21..26): download tarball + `.sig`, `gpgv` check,
@@ -156,6 +160,18 @@ Facts in `docs/woob-notes.md` ("Repositories, index and installation").
 6. Diagnostics mode (section 4.7), re-authenticated, one-time archive.
 7. Modules page per Figma 8:114; third-party/unsigned repositories behind
    their flags and re-authentication (WM-12, WM-13).
+
+## Decisions taken during J4 (to confirm with the maintainer)
+
+- The index signature `modules.list.sig` is required and checked, although
+  woob never checks it (stronger than woob). A third-party signed repository
+  without it would be refused (to revisit in step 7).
+- Repository downloads (main process) honour `HTTPS_PROXY`/`ALL_PROXY` like
+  the workers (ES-51); `NO_PROXY` is ignored (repositories are public).
+- `gpgv` runs as a child of the main process with a minimal environment, a
+  private temporary home and a timeout, but without Landlock. Possible
+  hardening: start it through a small wrapper applying limits and Landlock
+  (read-only temporary directory, no network) before `exec`.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

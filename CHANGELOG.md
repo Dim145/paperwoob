@@ -6,6 +6,16 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — J4 (woob management, in progress)
+
+- Signed repositories (WM-10, CT-02): `paperwoob.modules` downloads
+  `trusted.gpg` and `modules.list` over HTTPS only (certificate checked, no
+  redirect, no content encoding, bounded sizes), refuses a keyring whose
+  SHA-256 differs from the pinned one before `gpgv` ever reads it, and
+  requires a valid signature of the index — which woob itself never checks.
+  Nothing is downloaded when `gpgv` is missing. Repository downloads honour
+  `HTTPS_PROXY`/`ALL_PROXY` like the workers (ES-51).
+
 ### Added — J3 (web interface and its security base)
 
 - Setup wizard behind a one-time installation token printed in the logs

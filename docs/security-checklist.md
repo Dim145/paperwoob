@@ -75,7 +75,7 @@ Last review: milestone J2, 2026-11-29.
 | Id | Requirement | Status | Evidence / notes |
 |---|---|---|---|
 | CT-01 | Multi-stage, no shell/package manager/compiler, base pinned by digest | done | `Dockerfile`, `scripts/check-image.sh`, ADR 0001 |
-| CT-02 | `gpgv` present for signature checks | done | Checked by `scripts/check-image.sh`; startup logs an error if missing |
+| CT-02 | `gpgv` present for signature checks | done | Checked by `scripts/check-image.sh`; startup logs an error if missing; `paperwoob.modules` refuses to download or trust anything without it (fail closed) |
 | CT-03 | Python commands only (`serve`, `healthcheck`, `generate-key`, `rotate-key`), `HEALTHCHECK` | done | All present; `healthcheck` keeps a fast path without application imports (test) |
 | CT-04 | Fixed non-root UID 65532, any `user:` works, no `chown`, clear error if `/data` is not writable | done | Hardened run checks the error message |
 | CT-05 | Read-only root filesystem; `HOME`/XDG on tmpfs; enforced in CI | done | `docker diff` is empty in the hardened run |
