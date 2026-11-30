@@ -21,6 +21,8 @@ OFFICIAL_WOOB_REPOSITORY: Final = "https://updates.woob.tech/%(version)s/main/"
 #: https://updates.woob.tech/3/main/trusted.gpg (``key_update = 202103171007``).
 #: woob itself displays the SHA-1 of the same file
 #: (``b5fc136c2d500b8483696a0ee722865842a4cc45``) when it asks to trust it.
+#: Cross-checked on 2026-11-30: the signing key it holds also signs the woob
+#: release tags on GitLab (see docs/woob-notes.md, "Keyring trust").
 OFFICIAL_WOOB_KEYRING_SHA256: Final = (
     "a1755b379793ff4922a7bfb5f566c019205f805b96f3420aee95938cd0d1634a"
 )

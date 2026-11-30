@@ -241,7 +241,8 @@ setting. The existing `PAPERWOOB_WOOB_UPDATE_POLICY` and
   creation, signed index required, priority -100..100. Unsigned local
   directories (WM-13) stay a command-line, development-only feature
   (`--modules-dir` with `PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES`): the page
-  only states whether they are allowed.
+  only states whether they are allowed (validated by the maintainer on
+  2026-11-30).
 - Module versions (`YYYYmmddHHMM` stamps) are displayed as
   `YYYY-MM-DD HH:MM`.
 - Parameter review (WM-34) compares keys only (kind, required, secrecy,

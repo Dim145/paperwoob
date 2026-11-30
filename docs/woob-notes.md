@@ -48,8 +48,23 @@ image (`paperwoob.constants.OFFICIAL_WOOB_KEYRING_SHA256`, overridable through
 presented keyring differs. Pinned value (fetched over HTTPS on 2026-11-29,
 `key_update = 202103171007`): `a1755b379793ff4922a7bfb5f566c019205f805b96f3420aee95938cd0d1634a`
 (woob displays the SHA-1 `b5fc136c2d500b8483696a0ee722865842a4cc45` for the
-same file). **To do (J4): cross-check this value with the woob maintainers or a
-second independent channel before the first release.**
+same file). **Cross-checked on 2026-11-30 through a second, independent
+channel** (the woob source repository on GitLab, separate infrastructure from
+`updates.woob.tech`):
+
+- the keyring holds exactly two public keys: `F27DB41B7301A41E90CECE2FF1AE6C086B34DC6D`
+  (RSA 2048, Romain Bignon, 2009) and `2DA136D019B9C45B798CF52CE58D16B98A2641CE`
+  (DSA 1024, Florent Fourcot, 2007), both long-standing woob/weboob
+  maintainers;
+- the signed release tags `3.7` (2024-10-29) and `3.6` (2023-05-23) of
+  `https://gitlab.com/woob/woob.git` verify with `gpgv` against this keyring
+  (`VALIDSIG F27DB41B…DC6D`): the key that signs the modules is the key that
+  signs woob releases;
+- both keys are published on `keyserver.ubuntu.com` under the same
+  fingerprints (absent from `keys.openpgp.org`).
+
+The SHA-256 pin is therefore kept as is. Any change of the keyring (new
+`key_update`) is refused until the pin is reviewed again the same way.
 
 ## Module extraction — verified, to be handled in J4
 
