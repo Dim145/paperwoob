@@ -28,6 +28,7 @@ from paperwoob.modules.installer import (
     integrity_manifest,
     recover_staging,
 )
+from paperwoob.modules.integrity import ModulesBusyError, operation_lock
 from paperwoob.modules.repository import RepositoryUntrustedError
 from paperwoob.storage import WoobPaths, prepare_data_dir
 
@@ -308,8 +309,8 @@ def test_one_installation_at_a_time(
     session: Session, settings: Settings, repo: FakeRepository, verifier: FakeVerifier
 ) -> None:
     repo.add("bouygues")
-    lock = installer._installation_lock(WoobPaths.under(settings.data_dir))
-    with lock, pytest.raises(ModuleInstallError, match="another module installation"):
+    lock = operation_lock(WoobPaths.under(settings.data_dir))
+    with lock, pytest.raises(ModulesBusyError, match="another module installation"):
         _install(session, settings, verifier)
 
 

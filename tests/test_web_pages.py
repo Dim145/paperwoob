@@ -18,9 +18,10 @@ from conftest import FAKE_MODULES, TotpClock
 from fake_paperless import BASE, TOKEN, FakePaperless
 from paperwoob.accounts import AccountService
 from paperwoob.config import Settings, load_settings
-from paperwoob.db.models import Account, AuditLog, Document, Run
-from paperwoob.enums import AccountStatus, DocumentStatus
+from paperwoob.db.models import Account, AuditLog, Document, Module, Run
+from paperwoob.enums import AccountStatus, DocumentStatus, ModuleStatus
 from paperwoob.module_paths import installed_modules_dir
+from paperwoob.modules.integrity import integrity_manifest
 from paperwoob.paperless.client import PaperlessClient
 from paperwoob.paperless.target import resolve_target
 from paperwoob.sync.paperless_sink import PaperlessSink
@@ -71,11 +72,23 @@ def web_engine(web_settings: Settings) -> Iterator[Engine]:
 
 
 @pytest.fixture
-def installed(web_settings: Settings) -> Path:
-    """The fake module, installed where the interface looks for modules."""
+def installed(web_settings: Settings, web_engine: Engine) -> Path:
+    """The fake module, installed (with its manifest) where the interface looks."""
     target = installed_modules_dir(web_settings) / "paperwoob_fake"
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(FAKE_MODULES / "paperwoob_fake", target)
+    shutil.copytree(
+        FAKE_MODULES / "paperwoob_fake", target, ignore=shutil.ignore_patterns("__pycache__")
+    )
+    with Session(web_engine) as db:
+        db.add(
+            Module(
+                name="paperwoob_fake",
+                installed_version="202611300000",
+                integrity_manifest=integrity_manifest(target),
+                status=ModuleStatus.UP_TO_DATE,
+            )
+        )
+        db.commit()
     return target
 
 

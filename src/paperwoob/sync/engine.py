@@ -34,7 +34,8 @@ from paperwoob.enums import (
     RunTrigger,
 )
 from paperwoob.logging_setup import redact
-from paperwoob.module_paths import ModuleNotInstalledError, module_dirs, resolve_module_dir
+from paperwoob.module_paths import ModuleNotInstalledError, module_dirs
+from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, verified_module_dir
 from paperwoob.paperless.client import PaperlessError, PaperlessRejected
 from paperwoob.providers.base import ProviderError, RemoteDocument, RemoteSubscription
 from paperwoob.sync.sinks import DeliveryTarget, Sink
@@ -319,9 +320,15 @@ class SyncEngine:
         asked: dict[str, str],
     ) -> None:
         try:
-            modules_dir = resolve_module_dir(self.settings, account.module, self.extra_module_dirs)
+            modules_dir = verified_module_dir(
+                self.settings, account.module, self.extra_module_dirs, session=session
+            )
         except ModuleNotInstalledError as exc:
             raise ProviderError(ErrorKind.MODULE_ERROR, str(exc)) from exc
+        except ModuleTamperedError as exc:
+            raise ProviderError(ErrorKind.MODULE_TAMPERED, str(exc)) from exc
+        except ModulesBusyError as exc:
+            raise ProviderError(ErrorKind.WORKER_FAILURE, str(exc)) from exc
         params = {**accounts.params(account), **asked}
         state = accounts.session_state(account)
         secrets = [v for v in (*params.values(), *_string_leaves(state)) if len(v) >= 6]

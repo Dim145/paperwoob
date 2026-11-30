@@ -11,7 +11,10 @@ priority, the most recently added one on a tie — woob's "last line of
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,18 +25,21 @@ from paperwoob.db.models import CatalogueEntry, Module, ModuleEvent, Repository
 from paperwoob.db.types import utcnow
 from paperwoob.enums import ModuleEventKind, ModuleStatus, RepositoryKind
 from paperwoob.module_paths import woob_core_version
-from paperwoob.modules.gpg import SignatureError
+from paperwoob.modules.gpg import GpgvVerifier, SignatureError
 from paperwoob.modules.index import IndexFormatError, ParsedIndex, parse_index
 from paperwoob.modules.repository import (
+    MAX_KEYRING_BYTES,
     KeyringRejectedError,
     RepositoryClient,
     RepositoryError,
     RepositoryUntrustedError,
     SignatureVerifier,
     SignedIndex,
+    TrustedKeyring,
     fetch_signed_index,
     official_repository_url,
 )
+from paperwoob.storage import WoobPaths, write_private
 
 #: Marker used in ``module_events.module`` for repository-wide events.
 REPOSITORY_WIDE = "*"
@@ -73,12 +79,34 @@ def ensure_official_repository(session: Session, settings: Settings) -> Reposito
     return repository
 
 
-def _pinned_fingerprint(repository: Repository, settings: Settings) -> str:
+def pinned_fingerprint(repository: Repository, settings: Settings) -> str:
     if repository.url == official_repository_url():
         return settings.woob_keyring_fingerprint
     if repository.kind is not RepositoryKind.SIGNED or not repository.keyring_fingerprint:
         raise RepositoryUntrustedError(f"{repository.url}: no pinned keyring")
     return repository.keyring_fingerprint
+
+
+def _keyring_path(settings: Settings, sha256: str) -> Path:
+    return WoobPaths.under(settings.data_dir).root / "keyrings" / f"{sha256}.gpg"
+
+
+def load_keyring(settings: Settings, repository: Repository) -> TrustedKeyring:
+    """The keyring kept by the last refresh, checked again against the pin."""
+    pin = pinned_fingerprint(repository, settings)
+    path = _keyring_path(settings, pin)
+    try:
+        if path.stat().st_size > MAX_KEYRING_BYTES:
+            raise RepositoryUntrustedError(f"{repository.url}: stored keyring too large")
+        data = path.read_bytes()
+    except OSError:
+        raise RepositoryUntrustedError(
+            f"{repository.url}: keyring not available offline, refresh the repository first"
+        ) from None
+    digest = hashlib.sha256(data).hexdigest()
+    if not hmac.compare_digest(digest, pin):
+        raise RepositoryUntrustedError(f"{repository.url}: stored keyring does not match the pin")
+    return TrustedKeyring(data=data, sha256=digest)
 
 
 def _fail(session: Session, repository: Repository, message: str) -> None:
@@ -102,8 +130,9 @@ def refresh_repository(
         raise RepositoryError(f"{repository.url}: repository disabled")
     url = repository.url
     try:
+        checker = verifier or GpgvVerifier.locate(settings.worker_sandbox.value)
         signed = fetch_signed_index(
-            url, _pinned_fingerprint(repository, settings), client=client, verifier=verifier
+            url, pinned_fingerprint(repository, settings), client=client, verifier=checker
         )
         parsed = parse_index(signed.data, woob_core_version())
         if repository.index_update is not None and parsed.update < repository.index_update:
@@ -140,6 +169,8 @@ def refresh_repository(
         raise
 
     changed = repository.index_sha256 != signed.sha256
+    # Kept so that rollbacks and restorations can verify archives offline.
+    write_private(_keyring_path(settings, signed.keyring.sha256), signed.keyring.data)
     _store_entries(session, repository, parsed)
     repository.name = parsed.name
     repository.index_update = parsed.update

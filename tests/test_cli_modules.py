@@ -18,7 +18,7 @@ OFFICIAL = "https://updates.woob.tech/3/main/"
 def official(monkeypatch: pytest.MonkeyPatch, base_env: dict[str, str]) -> Iterator[FakeRepository]:
     fake = FakeRepository(base=OFFICIAL)
     verifier = FakeVerifier()
-    monkeypatch.setattr(gpg.GpgvVerifier, "locate", classmethod(lambda cls: verifier))
+    monkeypatch.setattr(gpg.GpgvVerifier, "locate", classmethod(lambda cls, *_args: verifier))
     with respx.mock(assert_all_called=False) as router:
         router.route(host="updates.woob.tech").mock(side_effect=fake.handle)
         yield fake
@@ -55,7 +55,7 @@ def test_module_commands(
 
     assert cli("module", "list") == 0
     listing = capsys.readouterr().out
-    assert "up_to_date (202611300000)" in listing
+    assert "up_to_date (202611300000, auto)" in listing
     assert "needs woob ~=4.0" in listing
     assert "franceconnect" in listing  # installed, although without documents
 

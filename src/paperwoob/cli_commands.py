@@ -30,11 +30,11 @@ from paperwoob.logging_setup import configure_logging, registry
 from paperwoob.module_paths import (
     ModuleNotInstalledError,
     UnsignedModulesRefused,
-    resolve_module_dir,
     validate_module_name,
 )
 from paperwoob.modules.gpg import SignatureError
 from paperwoob.modules.installer import ModuleInstallError
+from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, verified_module_dir
 from paperwoob.modules.repository import RepositoryError
 from paperwoob.paperless.client import PaperlessError
 from paperwoob.providers.base import ConfigField, FieldKind, ModuleInfo, ProviderError, Question
@@ -108,8 +108,16 @@ def _worker(
     handler: InteractionHandler | None = None,
 ) -> WorkerSession:
     try:
-        modules_dir = resolve_module_dir(ctx.settings, module, _extra_dirs(args))
-    except (ModuleNotInstalledError, UnsignedModulesRefused) as exc:
+        with Session(ctx.engine) as session:
+            modules_dir = verified_module_dir(
+                ctx.settings, module, _extra_dirs(args), session=session, actor="cli"
+            )
+    except (
+        ModuleNotInstalledError,
+        UnsignedModulesRefused,
+        ModuleTamperedError,
+        ModulesBusyError,
+    ) as exc:
         raise CliError(str(exc)) from exc
     return WorkerSession(
         worker_options(ctx.settings),
@@ -483,7 +491,13 @@ def run(func: argparse.Namespace) -> int:
     except (AccountError, ProviderError, VaultError, PaperlessError) as exc:
         print(printable(f"error: {exc}"), file=sys.stderr)  # noqa: T201
         return 1
-    except (RepositoryError, SignatureError, ModuleInstallError) as exc:
+    except (
+        RepositoryError,
+        SignatureError,
+        ModuleInstallError,
+        ModuleTamperedError,
+        ModulesBusyError,
+    ) as exc:
         print(printable(f"error: {exc}"), file=sys.stderr)  # noqa: T201
         return 1
     return result

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from paperwoob.cli_commands import CliError, context, out
 from paperwoob.config import Settings
 from paperwoob.db.models import Module
+from paperwoob.enums import ModuleUpdatePolicy
 from paperwoob.module_paths import woob_core_version
 from paperwoob.modules.catalogue import (
     RefreshResult,
@@ -17,7 +18,16 @@ from paperwoob.modules.catalogue import (
     offers,
     refresh_repository,
 )
-from paperwoob.modules.installer import install_module
+from paperwoob.modules.installer import InstallResult, install_module
+from paperwoob.modules.integrity import verify_installed
+from paperwoob.modules.management import (
+    effective_policy,
+    remove_module,
+    restore_module,
+    rollback_module,
+    set_update_policy,
+    update_modules,
+)
 
 CLI_ACTOR = "cli"
 DOCUMENT_CAPABILITY = "CapDocument"
@@ -56,7 +66,8 @@ def cmd_module_list(args: argparse.Namespace) -> int:
             if not args.all and module is None and not documents:
                 continue
             if module is not None and module.installed_version:
-                state = f"{module.status.value} ({module.installed_version})"
+                policy = effective_policy(module, ctx.settings)
+                state = f"{module.status.value} ({module.installed_version}, {policy})"
             elif offer is not None and not offer.entry.compatible:
                 state = f"needs woob {offer.entry.woob_spec}"
             else:
@@ -72,11 +83,70 @@ def cmd_module_install(args: argparse.Namespace) -> int:
             _refresh_official(session, ctx.settings)
         results = install_module(session, ctx.settings, args.module, actor=CLI_ACTOR)
     for result in results:
-        out(
-            f"{result.event.value}: {result.name} {result.from_version or '-'} -> "
-            f"{result.to_version} (signed by {', '.join(result.signers)})"
-        )
+        _print_result(result)
     return 0
+
+
+def _print_result(result: InstallResult) -> None:
+    out(
+        f"{result.event.value}: {result.name} {result.from_version or '-'} -> "
+        f"{result.to_version} (signed by {', '.join(result.signers)})"
+    )
+
+
+def cmd_module_update(_args: argparse.Namespace) -> int:
+    with context() as ctx, Session(ctx.engine) as session:
+        report = update_modules(session, ctx.settings, actor=CLI_ACTOR, honour_policies=False)
+    for result in report.updated:
+        _print_result(result)
+    for name, installed, offered, policy in report.pending:
+        out(f"not updated: {name} {installed} -> {offered} ({policy})")
+    for error in report.errors:
+        out(f"error: {error}")
+    if not report.updated and not report.pending and not report.errors:
+        out("every installed module is up to date")
+    return 1 if report.errors else 0
+
+
+def cmd_module_policy(args: argparse.Namespace) -> int:
+    with context() as ctx, Session(ctx.engine) as session:
+        module = set_update_policy(
+            session, args.module, ModuleUpdatePolicy(args.policy), actor=CLI_ACTOR
+        )
+        out(f"{module.name}: update policy {effective_policy(module, ctx.settings)}")
+    return 0
+
+
+def cmd_module_rollback(args: argparse.Namespace) -> int:
+    with context() as ctx, Session(ctx.engine) as session:
+        _print_result(rollback_module(session, ctx.settings, args.module, actor=CLI_ACTOR))
+    out(f"{args.module} is now frozen: `module policy {args.module} inherit` to resume updates")
+    return 0
+
+
+def cmd_module_restore(args: argparse.Namespace) -> int:
+    with context() as ctx, Session(ctx.engine) as session:
+        _print_result(restore_module(session, ctx.settings, args.module, actor=CLI_ACTOR))
+    return 0
+
+
+def cmd_module_remove(args: argparse.Namespace) -> int:
+    if not args.yes and input(f"Remove module {args.module}? [y/N] ").strip().lower() != "y":
+        raise CliError("cancelled")
+    with context() as ctx, Session(ctx.engine) as session:
+        remove_module(session, ctx.settings, args.module, actor=CLI_ACTOR)
+    out(f"removed: {args.module}")
+    return 0
+
+
+def cmd_module_verify(_args: argparse.Namespace) -> int:
+    with context() as ctx, Session(ctx.engine) as session:
+        report = verify_installed(session, ctx.settings, actor=CLI_ACTOR)
+    if report.ok:
+        out("installed modules match their signed versions")
+        return 0
+    out(report.summary())
+    return 1
 
 
 def register(module_cmds: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -91,3 +161,24 @@ def register(module_cmds: argparse._SubParsersAction[argparse.ArgumentParser]) -
     )
     install.add_argument("module")
     install.set_defaults(func=cmd_module_install)
+    module_cmds.add_parser(
+        "update", help="update every installed module except frozen ones"
+    ).set_defaults(func=cmd_module_update)
+    policy = module_cmds.add_parser("policy", help="set a module's update policy")
+    policy.add_argument("module")
+    policy.add_argument("policy", choices=[p.value for p in ModuleUpdatePolicy])
+    policy.set_defaults(func=cmd_module_policy)
+    for name, func, text in (
+        ("rollback", cmd_module_rollback, "go back to the previous version and freeze it"),
+        ("restore", cmd_module_restore, "reinstall the installed version from its archive"),
+    ):
+        command = module_cmds.add_parser(name, help=text)
+        command.add_argument("module")
+        command.set_defaults(func=func)
+    remove = module_cmds.add_parser("remove", help="uninstall a module no account uses")
+    remove.add_argument("module")
+    remove.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    remove.set_defaults(func=cmd_module_remove)
+    module_cmds.add_parser(
+        "verify", help="compare installed modules with their signed versions"
+    ).set_defaults(func=cmd_module_verify)

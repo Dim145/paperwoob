@@ -34,6 +34,24 @@ uses [Semantic Versioning](https://semver.org/).
   first; one installation runs at a time across processes.
 - `packaging` is now a declared dependency (already required by woob) to
   evaluate `woob_spec` exactly as woob does.
+- Update policies, freeze and rollback (WM-22..25): per-module policy
+  (`inherit`, `auto`, `notify`, `frozen`) over `PAPERWOOB_WOOB_UPDATE_POLICY`;
+  automatic checks update only `auto` modules and report the others; a
+  frozen module is never updated until unfrozen. A rollback reinstalls the
+  previous version from the kept archive, verified again with the keyring
+  stored at the last refresh (works offline), and freezes the module.
+  `restore` repairs the installed version from its archive; `remove`
+  uninstalls a module no account or installed module needs. CLI:
+  `paperwoob module update|policy|rollback|restore|remove|verify`.
+- Integrity (WM-26): before each worker start and at startup, the whole
+  installed modules directory is compared with the manifests; any change,
+  bytecode included, or unexpected entry refuses the worker
+  (`module_tampered`, account status “Module altered”) until the module is
+  restored, reinstalled or removed.
+- Directory swaps are atomic on Linux (`renameat2(RENAME_EXCHANGE)`, with a
+  fallback to two renames) and happen under a lock that integrity checks
+  share, so a worker never starts on a half-updated module.
+- `gpgv` is confined like the workers (limits, Landlock, no network).
 
 ### Added — J3 (web interface and its security base)
 

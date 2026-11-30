@@ -13,25 +13,28 @@ instead, for every module:
 4. extracts with the ``data`` filter into a staging directory on the same
    filesystem, computes the integrity manifest (SHA-256 of every file);
 5. keeps the archive of the current and previous version (rollback), swaps
-   the directories with two renames, records ``module_events`` and the audit.
+   the directories, records ``module_events`` and the audit.
 
-A crash between the two renames is repaired on the next installation; a
-crash after the swap but before the database commit leaves files that do not
-match the stored manifest, which the integrity check reports as tampering
-(fail safe). Dependencies declared in the index are installed first.
+The swap uses ``renameat2(RENAME_EXCHANGE)`` (atomic) on Linux, and two
+renames where the filesystem does not support it: a crash between them is
+repaired at the next operation. The swap and the database update happen
+under an exclusive lock that integrity checks share, so a worker start never
+sees a half-updated module. Dependencies declared in the index are
+installed first.
 """
 
 from __future__ import annotations
 
 import contextlib
-import fcntl
+import ctypes
+import errno
 import hashlib
 import io
 import os
 import shutil
 import tarfile
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
@@ -42,11 +45,22 @@ from paperwoob import audit
 from paperwoob.config import Settings
 from paperwoob.db.models import Module, ModuleEvent
 from paperwoob.db.types import utcnow
-from paperwoob.enums import ModuleEventKind, ModuleStatus
+from paperwoob.enums import ModuleEventKind, ModuleStatus, ModuleUpdatePolicy
 from paperwoob.module_paths import installed_modules_dir, validate_module_name
-from paperwoob.modules.catalogue import Offer, offers, refresh_repository, update_module_states
+from paperwoob.modules.catalogue import (
+    Offer,
+    offers,
+    refresh_repository,
+    update_module_states,
+)
 from paperwoob.modules.gpg import GpgvMissingError, GpgvVerifier, SignatureError
 from paperwoob.modules.index import clean_text
+from paperwoob.modules.integrity import (
+    UnexpectedFileError,
+    integrity_manifest,
+    operation_lock,
+    swap_lock,
+)
 from paperwoob.modules.repository import (
     MAX_SIGNATURE_BYTES,
     RepositoryClient,
@@ -54,7 +68,7 @@ from paperwoob.modules.repository import (
     SignatureVerifier,
     TrustedKeyring,
 )
-from paperwoob.storage import WoobPaths
+from paperwoob.storage import WoobPaths, write_private
 
 #: The official ``bouygues`` tarball is 13 KiB; the limits leave a wide margin.
 MAX_ARCHIVE_BYTES: Final = 32 * 1024**2
@@ -66,6 +80,8 @@ MAX_DEPENDENCY_DEPTH: Final = 10
 
 _SKIPPED_PARTS: Final = frozenset({"__pycache__"})
 _SKIPPED_SUFFIXES: Final = (".pyc", ".pyo")
+_AT_FDCWD: Final = -100
+_RENAME_EXCHANGE: Final = 2
 
 
 class ModuleInstallError(Exception):
@@ -150,8 +166,11 @@ def extract_module(archive: bytes, name: str, destination: Path) -> dict[str, st
     except (tarfile.TarError, EOFError, OSError, ValueError) as exc:
         raise ModuleInstallError(f"unreadable module archive ({type(exc).__name__})") from None
     module_dir = destination / name
-    # The manifest refuses links first, so that chmod never follows one.
-    manifest = integrity_manifest(module_dir)
+    try:
+        # The manifest refuses links first, so that chmod never follows one.
+        manifest = integrity_manifest(module_dir)
+    except UnexpectedFileError as exc:
+        raise ModuleInstallError(str(exc)) from None
     for root, _dirs, files in os.walk(module_dir, followlinks=False):
         Path(root).chmod(0o700)
         for filename in files:
@@ -159,47 +178,7 @@ def extract_module(archive: bytes, name: str, destination: Path) -> dict[str, st
     return manifest
 
 
-def integrity_manifest(module_dir: Path) -> dict[str, str]:
-    """``{relative path: sha256}`` of every file below ``module_dir`` (WM-26).
-
-    Nothing is excluded: a ``__pycache__`` appearing later must be detected,
-    since Python may load bytecode without looking at the source.
-    """
-    manifest: dict[str, str] = {}
-    for root, dirs, files in os.walk(module_dir, followlinks=False):
-        dirs.sort()
-        for dirname in dirs:
-            if (Path(root) / dirname).is_symlink():
-                raise ModuleInstallError(f"unexpected link: {dirname}")
-        for filename in sorted(files):
-            path = Path(root) / filename
-            if path.is_symlink() or not path.is_file():
-                raise ModuleInstallError(f"unexpected file type: {filename}")
-            digest = hashlib.sha256()
-            with path.open("rb") as handle:
-                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                    digest.update(chunk)
-            manifest[path.relative_to(module_dir).as_posix()] = digest.hexdigest()
-    return manifest
-
-
 # --------------------------------------------------------------------------- files on disk
-
-
-@contextlib.contextmanager
-def _installation_lock(paths: WoobPaths) -> Iterator[Path]:
-    """One installation at a time, across processes (server and CLI)."""
-    staging = paths.root / "staging"
-    staging.mkdir(mode=0o700, exist_ok=True)
-    fd = os.open(staging / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ModuleInstallError("another module installation is running") from None
-        yield staging
-    finally:
-        os.close(fd)
 
 
 def recover_staging(staging: Path, modules_dir: Path) -> list[str]:
@@ -220,7 +199,35 @@ def recover_staging(staging: Path, modules_dir: Path) -> list[str]:
     return restored
 
 
+def _exchange(first: Path, second: Path) -> bool:
+    """Atomically exchange two paths (Linux ``renameat2``); False if unsupported."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        renameat2 = libc.renameat2
+    except (OSError, AttributeError):
+        return False
+    renameat2.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    renameat2.restype = ctypes.c_int
+    result = renameat2(
+        _AT_FDCWD, os.fsencode(first), _AT_FDCWD, os.fsencode(second), _RENAME_EXCHANGE
+    )
+    if result == 0:
+        return True
+    code = ctypes.get_errno()
+    if code in {errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP}:
+        return False
+    raise OSError(code, os.strerror(code))
+
+
 def _swap(staged: Path, target: Path, work: Path) -> None:
+    if target.exists() and _exchange(staged, target):
+        return  # the old version is now at ``staged`` and goes with ``work``
     old = work / "old"
     if target.exists():
         target.rename(old)
@@ -232,32 +239,29 @@ def _swap(staged: Path, target: Path, work: Path) -> None:
         raise
 
 
-def _write_private(path: Path, data: bytes) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        Path(tmp).replace(path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
 def archive_path(paths: WoobPaths, name: str, version: str) -> Path:
     return paths.archives / name / f"{version}.tar.gz"
 
 
-def _keep_archives(
+def read_archive(paths: WoobPaths, name: str, version: str) -> tuple[bytes, bytes] | None:
+    path = archive_path(paths, name, version)
+    signature = path.with_name(path.name + ".sig")
+    if not path.is_file() or not signature.is_file():
+        return None
+    if path.stat().st_size > MAX_ARCHIVE_BYTES or signature.stat().st_size > MAX_SIGNATURE_BYTES:
+        return None
+    return path.read_bytes(), signature.read_bytes()
+
+
+def _keep_archive(
     paths: WoobPaths, name: str, version: str, archive: bytes, signature: bytes
 ) -> None:
-    directory = paths.archives / name
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = archive_path(paths, name, version)
-    _write_private(target, archive)
-    _write_private(target.with_name(target.name + ".sig"), signature)
+    write_private(target, archive)
+    write_private(target.with_name(target.name + ".sig"), signature)
 
 
-def _prune_archives(paths: WoobPaths, name: str, keep: set[str]) -> None:
+def prune_archives(paths: WoobPaths, name: str, keep: set[str]) -> None:
     directory = paths.archives / name
     if not directory.is_dir():
         return
@@ -265,6 +269,98 @@ def _prune_archives(paths: WoobPaths, name: str, keep: set[str]) -> None:
         version = item.name.split(".", 1)[0]
         if version not in keep and item.is_file():
             item.unlink()
+
+
+def verify_archive(
+    session: Session,
+    verifier: SignatureVerifier,
+    keyring: TrustedKeyring,
+    *,
+    name: str,
+    version: str,
+    archive: bytes,
+    signature: bytes,
+    actor: str,
+) -> tuple[str, ...]:
+    try:
+        return verifier.verify(keyring=keyring.data, data=archive, signature=signature)
+    except GpgvMissingError:
+        raise
+    except SignatureError as exc:
+        audit.record(
+            session,
+            "module.signature_refused",
+            actor=actor,
+            target=name,
+            details={"version": version, "error": str(exc)},
+        )
+        session.commit()
+        raise RepositoryUntrustedError(f"{name} {version}: {exc}") from None
+
+
+def deploy(
+    session: Session,
+    paths: WoobPaths,
+    staging: Path,
+    modules_dir: Path,
+    *,
+    name: str,
+    version: str,
+    archive: bytes,
+    signature: bytes,
+    record: Callable[[dict[str, str]], None],
+) -> dict[str, str]:
+    """Extract a verified archive and swap it in; ``record`` updates the database.
+
+    ``record`` runs under the exclusive swap lock, then the session is
+    committed before the lock is released.
+    """
+    work = Path(tempfile.mkdtemp(prefix=f"{name}.", dir=staging))
+    try:
+        manifest = extract_module(archive, name, work / "new")
+        # Archives first: a failure here leaves the installed module untouched.
+        _keep_archive(paths, name, version, archive, signature)
+        modules_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with swap_lock(paths, exclusive=True):
+            _swap(work / "new" / name, modules_dir / name, work)
+            record(manifest)
+            session.flush()
+            update_module_states(session)
+            session.commit()
+    except OSError as exc:
+        raise ModuleInstallError(f"cannot write module {name!r} ({exc.strerror})") from None
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return manifest
+
+
+def log_event(
+    session: Session,
+    *,
+    name: str,
+    event: ModuleEventKind,
+    from_version: str | None,
+    to_version: str | None,
+    actor: str,
+    details: dict[str, object],
+) -> None:
+    session.add(
+        ModuleEvent(
+            module=name,
+            event=event,
+            from_version=from_version,
+            to_version=to_version,
+            actor=actor,
+            details=details,
+        )
+    )
+    audit.record(
+        session,
+        f"module.{event.value}",
+        actor=actor,
+        target=name,
+        details={"from": from_version, "to": to_version},
+    )
 
 
 # --------------------------------------------------------------------------- installation
@@ -301,6 +397,19 @@ def _plan(name: str, winners: dict[str, Offer], session: Session) -> list[str]:
     return order
 
 
+def _refuse_frozen(module: Module | None, offer: Offer) -> None:
+    if (
+        module is not None
+        and module.installed_version is not None
+        and module.update_policy is ModuleUpdatePolicy.FROZEN
+        and module.installed_version != offer.entry.version
+    ):
+        raise ModuleInstallError(
+            f"module {module.name!r} is frozen at version {module.installed_version}: "
+            "change its update policy before updating it"
+        )
+
+
 def install_module(
     session: Session,
     settings: Settings,
@@ -315,18 +424,21 @@ def install_module(
         validate_module_name(name)
     except ValueError as exc:
         raise ModuleInstallError(str(exc)) from None
-    checker = verifier if verifier is not None else GpgvVerifier.locate()
+    checker = (
+        verifier if verifier is not None else GpgvVerifier.locate(settings.worker_sandbox.value)
+    )
     paths = WoobPaths.under(settings.data_dir)
     modules_dir = installed_modules_dir(settings)
     http = client if client is not None else RepositoryClient()
     try:
-        with _installation_lock(paths) as staging:
+        with operation_lock(paths) as staging:
             recover_staging(staging, modules_dir)
             winners = offers(session)
             if name not in winners:
                 raise ModuleInstallError(
                     f"module {name!r} is not in the catalogue (refresh the repositories)"
                 )
+            _refuse_frozen(session.get(Module, name), winners[name])
             keyrings: dict[int, TrustedKeyring] = {}
             # Fresh signed index: the tarball URL is not versioned.
             refreshed = refresh_repository(
@@ -353,6 +465,7 @@ def install_module(
                     )
                     keyrings[other.repository_id] = other.index.keyring
                     offer = offers(session)[item]
+                _refuse_frozen(session.get(Module, item), offer)
                 results.append(
                     _install_one(
                         session,
@@ -362,7 +475,6 @@ def install_module(
                         http=http,
                         verifier=checker,
                         staging=staging,
-                        modules_dir=modules_dir,
                         actor=actor,
                     )
                 )
@@ -381,93 +493,78 @@ def _install_one(
     http: RepositoryClient,
     verifier: SignatureVerifier,
     staging: Path,
-    modules_dir: Path,
     actor: str,
 ) -> InstallResult:
     name, version = offer.entry.name, offer.entry.version
     url = f"{offer.repository.url}{name}.tar.gz"
     archive = http.download(url, max_bytes=MAX_ARCHIVE_BYTES)
     signature = http.download(url + ".sig", max_bytes=MAX_SIGNATURE_BYTES)
-    try:
-        signers = verifier.verify(keyring=keyring.data, data=archive, signature=signature)
-    except GpgvMissingError:
-        raise
-    except SignatureError as exc:
-        audit.record(
-            session,
-            "module.signature_refused",
-            actor=actor,
-            target=name,
-            details={"version": version, "error": str(exc)},
-        )
-        session.commit()
-        raise RepositoryUntrustedError(f"{url}: {exc}") from None
-
+    signers = verify_archive(
+        session,
+        verifier,
+        keyring,
+        name=name,
+        version=version,
+        archive=archive,
+        signature=signature,
+        actor=actor,
+    )
+    paths = WoobPaths.under(settings.data_dir)
     module = session.get(Module, name)
     from_version = module.installed_version if module is not None else None
-    paths = WoobPaths.under(settings.data_dir)
-    work = Path(tempfile.mkdtemp(prefix=f"{name}.", dir=staging))
-    try:
-        manifest = extract_module(archive, name, work / "new")
-        # Archives first: a failure here leaves the installed module untouched.
-        _keep_archives(paths, name, version, archive, signature)
-        modules_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _swap(work / "new" / name, modules_dir / name, work)
-    except OSError as exc:
-        raise ModuleInstallError(f"cannot write module {name!r} ({exc.strerror})") from None
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-
-    if module is None:
-        module = Module(name=name)
-        session.add(module)
-    if from_version is not None and from_version != version:
-        module.previous_version = from_version
-    previous = module.previous_version
-    previous_archive = archive_path(paths, name, previous) if previous else None
-    module.previous_version_archive = (
-        str(previous_archive) if previous_archive and previous_archive.is_file() else None
-    )
-    module.repository_id = offer.repository.id
-    module.installed_version = version
-    module.available_version = version
-    module.installed_at = utcnow()
-    module.integrity_manifest = manifest
-    module.status = ModuleStatus.UP_TO_DATE
-    module.status_message = None
-
     event = (
         ModuleEventKind.UPDATE
         if from_version is not None and from_version != version
         else ModuleEventKind.INSTALL
     )
-    details = {
-        "repository": offer.repository.url,
-        "archive_sha256": hashlib.sha256(archive).hexdigest(),
-        "signers": list(signers),
-        "files": len(manifest),
-    }
-    session.add(
-        ModuleEvent(
-            module=name,
+
+    def record(manifest: dict[str, str]) -> None:
+        nonlocal module
+        if module is None:
+            module = Module(name=name)
+            session.add(module)
+        if from_version is not None and from_version != version:
+            module.previous_version = from_version
+        previous = module.previous_version
+        previous_archive = archive_path(paths, name, previous) if previous else None
+        module.previous_version_archive = (
+            str(previous_archive) if previous_archive and previous_archive.is_file() else None
+        )
+        module.repository_id = offer.repository.id
+        module.installed_version = version
+        module.installed_at = utcnow()
+        module.integrity_manifest = manifest
+        module.status = ModuleStatus.UP_TO_DATE
+        module.status_message = None
+        log_event(
+            session,
+            name=name,
             event=event,
             from_version=from_version,
             to_version=version,
             actor=actor,
-            details=details,
+            details={
+                "repository": offer.repository.url,
+                "archive_sha256": hashlib.sha256(archive).hexdigest(),
+                "signers": list(signers),
+                "files": len(manifest),
+            },
         )
-    )
-    audit.record(
+
+    deploy(
         session,
-        f"module.{event.value}",
-        actor=actor,
-        target=name,
-        details={"from": from_version, "to": version},
+        paths,
+        staging,
+        installed_modules_dir(settings),
+        name=name,
+        version=version,
+        archive=archive,
+        signature=signature,
+        record=record,
     )
-    session.flush()
-    update_module_states(session)
-    session.commit()
-    _prune_archives(paths, name, {version} | ({previous} if previous else set()))
+    installed = session.get(Module, name)
+    previous = installed.previous_version if installed is not None else None
+    prune_archives(paths, name, {version} | ({previous} if previous else set()))
     return InstallResult(
         name=name, event=event, from_version=from_version, to_version=version, signers=signers
     )

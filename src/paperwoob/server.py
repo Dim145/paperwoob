@@ -7,6 +7,7 @@ import os
 import sys
 
 import uvicorn
+from sqlalchemy.orm import Session
 
 from paperwoob import __version__
 from paperwoob.config import (
@@ -21,6 +22,7 @@ from paperwoob.db.migrate import MigrationError, upgrade_to_head
 from paperwoob.hardening import harden_process, is_linux
 from paperwoob.logging_setup import configure_logging, registry
 from paperwoob.modules.gpg import find_gpgv
+from paperwoob.modules.integrity import verify_installed
 from paperwoob.reaper import OrphanReaper
 from paperwoob.sandbox.landlock import abi_version
 from paperwoob.storage import StorageError, prepare_data_dir
@@ -106,6 +108,7 @@ def serve() -> int:
     # installation refuses to proceed without it.
     if find_gpgv() is None:
         logger.error("gpgv not found: woob module signatures cannot be verified")
+    _check_modules(settings)
 
     # 5. Worker isolation level (ES-14, shown in the interface by EF-66).
     _report_isolation(settings)
@@ -122,6 +125,21 @@ def serve() -> int:
         if reaper is not None:
             reaper.stop()
     return 0
+
+
+def _check_modules(settings: Settings) -> None:
+    """WM-26: altered installed modules are reported at startup, not only at use."""
+    engine = create_db_engine(settings.database_path)
+    try:
+        with Session(engine) as session:
+            report = verify_installed(session, settings, actor="startup")
+    except Exception:
+        logger.exception("woob module integrity check failed")
+        return
+    finally:
+        engine.dispose()
+    if not report.ok:
+        logger.error("%s", report.summary())
 
 
 def _report_isolation(settings: Settings) -> None:

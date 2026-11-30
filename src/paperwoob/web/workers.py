@@ -14,12 +14,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from paperwoob.config import Settings
+from paperwoob.enums import ErrorKind
 from paperwoob.module_paths import (
     ModuleNotInstalledError,
     installed_modules_dir,
-    resolve_module_dir,
     validate_module_name,
 )
+from paperwoob.modules.integrity import ModulesBusyError, ModuleTamperedError, verified_module_dir
 from paperwoob.providers.base import ModuleInfo, ProviderError, RemoteSubscription
 from paperwoob.sync.engine import worker_options
 from paperwoob.worker.client import WorkerSession
@@ -57,9 +58,11 @@ class ModuleInfoCache:
 
     def get(self, settings: Settings, module: str) -> ModuleInfo:
         try:
-            directory = resolve_module_dir(settings, module)
+            directory = verified_module_dir(settings, module, actor="web")
         except (ModuleNotInstalledError, ValueError) as exc:
             raise ModuleUnavailable(f"module {module!r} is not installed") from exc
+        except (ModuleTamperedError, ModulesBusyError) as exc:
+            raise ModuleUnavailable(str(exc)) from exc
         stamp = (directory / module).stat().st_mtime if (directory / module).exists() else 0.0
         with self._lock:
             cached = self._items.get(module)
@@ -87,7 +90,10 @@ def _describe(settings: Settings, directory: Path, module: str) -> ModuleInfo:
 
 def validate(settings: Settings, module: str, params: dict[str, str]) -> list[str]:
     """Keys the module refuses (its own rules, evaluated in a worker)."""
-    directory = resolve_module_dir(settings, module)
+    try:
+        directory = verified_module_dir(settings, module, actor="web")
+    except (ModuleTamperedError, ModulesBusyError) as exc:
+        raise ModuleUnavailable(str(exc)) from exc
     secrets = [v for v in params.values() if len(v) >= 6]
     with _session(settings, directory, "validate", secrets) as worker:
         return worker.validate(module, params)
@@ -103,7 +109,10 @@ class LoginTest:
 
 def test_login(settings: Settings, module: str, backend: str, params: dict[str, str]) -> LoginTest:
     """WM-35: check the credentials and list the subscriptions, non-interactively."""
-    directory = resolve_module_dir(settings, module)
+    try:
+        directory = verified_module_dir(settings, module, actor="web")
+    except (ModuleTamperedError, ModulesBusyError) as exc:
+        return LoginTest(False, ErrorKind.MODULE_TAMPERED.value, str(exc))
     secrets = [v for v in params.values() if len(v) >= 6]
     try:
         with _session(settings, directory, "check", secrets) as worker:

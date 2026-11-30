@@ -83,7 +83,7 @@ design tokens).
 | J1 | Vault (AES-GCM/HKDF, `rotate-key`), isolated workers (protocol, limits, Landlock), fake modules `paperwoob_fake`/`paperwoob_evil`, `WoobProvider`, CLI sync to a local directory | **done** (2026-11-29) |
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
-| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (steps 1–3 done 2026-11-30) |
+| J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | in progress (steps 1–4 done 2026-11-30) |
 | J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
@@ -159,45 +159,66 @@ The maintainer asked for one step at a time, with a pause after each.
    `paperwoob module install`. Checked in the hardened image with the
    official `ameli` (+ `franceconnect`) and `bouygues`, then
    `module describe` in a confined worker.
-4. Freeze, rollback, update policy (`auto`/`notify`/`off`, per module),
-   integrity re-check before each worker start (`module_tampered`).
+4. **Done (2026-11-30).** Freeze, rollback, update policy
+   (`auto`/`notify`/`off`, per module), integrity re-check before each
+   worker start (`module_tampered`). `modules/management.py`,
+   `modules/integrity.py`; CLI `paperwoob module
+   update|policy|rollback|restore|remove|verify`. Checked in the hardened
+   image with `PAPERWOOB_WORKER_SANDBOX=required` (confined `gpgv`).
 5. Parameter evolution (WM-34): compare declared fields before/after an
    update in a worker; accounts move to `config_review`.
 6. Diagnostics mode (section 4.7), re-authenticated, one-time archive.
 7. Modules page per Figma 8:114; third-party/unsigned repositories behind
    their flags and re-authentication (WM-12, WM-13).
 
-## Decisions taken during J4 (to confirm with the maintainer)
+## Decisions taken during J4 (delegated by the maintainer, 2026-11-30)
+
+No new environment variable: these are security choices with a single safe
+setting. The existing `PAPERWOOB_WOOB_UPDATE_POLICY` and
+`PAPERWOOB_WORKER_SANDBOX` (also applied to `gpgv`) are reused.
 
 - The index signature `modules.list.sig` is required and checked, although
-  woob never checks it (stronger than woob). A third-party signed repository
-  without it would be refused (to revisit in step 7).
+  woob never checks it. A third-party signed repository without it would be
+  refused (to revisit in step 7).
 - Repository downloads (main process) honour `HTTPS_PROXY`/`ALL_PROXY` like
   the workers (ES-51); `NO_PROXY` is ignored (repositories are public).
-- `gpgv` runs as a child of the main process with a minimal environment, a
-  private temporary home and a timeout, but without Landlock. Possible
-  hardening: start it through a small wrapper applying limits and Landlock
-  (read-only temporary directory, no network) before `exec`.
-- The catalogue lives in a new `catalogue_entries` table (one row per
-  repository and module) instead of `modules`, so that several repositories
-  can offer the same module (WM-14: highest `priority` wins, then the most
-  recently added repository). `modules` only holds installed modules.
-- A signed index whose `update` is older than the last accepted one is
-  refused (replay of a stale index hiding updates).
+- `gpgv` runs through `paperwoob.sandbox.confined_exec`: limits, Landlock
+  (read-only work files, private writable home, no TCP), minimal
+  environment, timeout.
+- The catalogue lives in `catalogue_entries` (one row per repository and
+  module), so several repositories can offer the same module (WM-14:
+  highest `priority` wins, then the most recently added repository).
+  `modules` only holds installed modules.
+- A signed index older than the last accepted one is refused (replay).
 - Keyring rejections are recorded in `module_events` with the module name
-  `*` (repository-wide), plus the audit trail.
+  `*` (repository-wide), plus the audit trail. The keyring accepted at each
+  refresh is kept in `/data/woob/keyrings/<sha256>.gpg` and checked against
+  the pin again whenever it is read (offline rollback and restore).
 - Installing a module installs its missing dependencies first (like woob);
-  already installed dependencies are not updated. Reinstalling the same
-  version is allowed (repair) and recorded as `install`.
-- Archives of the current and previous version only are kept in
+  installed dependencies are not updated. Reinstalling the same version is
+  allowed (repair) and recorded as `install`.
+- Archives of the current and previous versions only are kept in
   `/data/woob/archives/<module>/`.
-- The integrity manifest covers every file, `__pycache__` included (Python
-  may load bytecode without checking the source); installation drops
-  `__pycache__` and `*.pyc` from archives.
-- The swap is two renames, not a single atomic operation: an interrupted
-  swap is repaired at the next installation, and a crash after the swap but
-  before the database commit shows up as tampering (fail safe). Linux
-  `renameat2(RENAME_EXCHANGE)` could make it atomic if wanted.
+- The integrity manifest covers every file, bytecode included; installation
+  drops `__pycache__` and `*.pyc` from archives.
+- Swaps use `renameat2(RENAME_EXCHANGE)` on Linux (two renames elsewhere or
+  on filesystems without it, repaired at the next operation). One operation
+  at a time (`.operation.lock`); swaps and their database update hold
+  `.swap.lock` exclusively, integrity checks hold it shared (30 s wait).
+- Effective policy: the module's own (`auto`, `notify`, `frozen`) or the
+  global one (`auto`, `notify`, `off`). Automatic checks update `auto`
+  modules only and are skipped entirely when everything is `off`/`frozen`;
+  an administrator's "update" updates every module except frozen ones; a
+  frozen module cannot be updated even by hand.
+- A rollback freezes the module so the next check does not bring the faulty
+  version back; `restore` reinstalls the installed version from its archive.
+- `remove` refuses a module used by an account or needed by another
+  installed module.
+- Integrity checks cover the whole installed modules directory (a worker
+  can import any module in it): any altered module or unexpected entry
+  (e.g. `woob_modules/__init__.py`) refuses every worker. A tampered module
+  stays refused until restored, reinstalled or removed, even if its files
+  come back. Checked before each worker start and at server startup.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 
