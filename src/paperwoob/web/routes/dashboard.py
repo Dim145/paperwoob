@@ -54,8 +54,8 @@ NOTICE_TEXT = {
     AccountStatus.LOGIN_REQUIRED: (
         N_("{name} is waiting for a verification code"),
         N_(
-            "The last collection stopped: the site asks for a code. The interactive login arrives "
-            "in a later version; meanwhile, check the account and try again."
+            "The last collection stopped: the website asks for a verification. Open the account "
+            "and use Log in to answer it; the next collections then reuse the session."
         ),
     ),
     AccountStatus.ACTION_NEEDED: (

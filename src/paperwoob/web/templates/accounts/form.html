@@ -83,7 +83,7 @@
       {% if test.valid %}
       <p>{{ ngettext("{count} subscription found:", "{count} subscriptions found:", test.subscriptions|length) }} {% for sub in test.subscriptions %}{{ sub.label or sub.id }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
       {% elif test.kind == "interaction_required" %}
-      <p>{{ _("The website asks for a verification code. Save the account: the interactive login arrives in a later version.") }}</p>
+      <p>{{ _("The website asks for a verification. Save the account, then use Log in on its page to answer it.") }}</p>
       {% elif test.kind == "invalid_credentials" %}
       <p>{{ _("The website refuses these credentials.") }}</p>
       {% endif %}
