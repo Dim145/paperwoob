@@ -90,15 +90,21 @@
       </div></div>
     </section>
 
-    <section class="section" aria-labelledby="schedule-title">
+    <section class="section" id="schedule" aria-labelledby="schedule-title">
       <h2 class="t-section" id="schedule-title">{{ _("Schedule") }}</h2>
-      <div class="card">
-        <dl class="facts">
-          <div class="fact"><dt>{{ _("Global schedule (cron)") }}</dt><dd><code>{{ schedule }}</code></dd></div>
-          <div class="fact"><dt>{{ _("Random delay") }}</dt><dd>{{ _("up to {minutes} min", minutes=(jitter.total_seconds() // 60)|int) }}</dd></div>
-        </dl>
-        <div class="card-body"><p class="t-small t-muted">{{ _("Set by PAPERWOOB_SCHEDULE and PAPERWOOB_SCHEDULE_JITTER. Scheduled collections and their settings here arrive in a later version.") }}</p></div>
-      </div>
+      <div class="card"><div class="card-body">
+        <form class="form" method="post" action="/settings/schedule">
+          {{ m.csrf() }}
+          <div class="field">
+            <label for="schedule-cron">{{ _("Global schedule (cron)") }}</label>
+            <input id="schedule-cron" class="mono" name="schedule" value="{{ schedule }}" maxlength="100" autocomplete="off" aria-describedby="schedule-help"{% if schedule_locked %} disabled{% endif %}{% if schedule_error %} aria-invalid="true" aria-errormessage="schedule-error"{% endif %}>
+            <p class="field-help" id="schedule-help">{{ _("Minute, hour, day of the month, month, day of the week. Example: 0 6 * * 1 is every Monday at 6:00 ({timezone}). Each account can replace it.", timezone=timezone) }}{% if schedule_locked %} {{ _("Set by PAPERWOOB_SCHEDULE.") }}{% endif %}</p>
+            {% if schedule_error %}<p class="field-error" id="schedule-error">{{ schedule_error }}</p>{% endif %}
+          </div>
+          <p class="t-small t-muted">{{ _("Each account starts up to {minutes} min later than the schedule, at random (PAPERWOOB_SCHEDULE_JITTER), so that the websites do not see a mechanical rhythm.", minutes=(jitter.total_seconds() // 60)|int) }}</p>
+          {% if not schedule_locked %}<div class="actions"><button class="btn btn-secondary" type="submit">{{ _("Save") }}</button></div>{% endif %}
+        </form>
+      </div></div>
     </section>
 
     <section class="section" aria-labelledby="notifications-title">

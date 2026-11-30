@@ -1,0 +1,193 @@
+"""Scheduled synchronisations and daily maintenance (EF-30, EF-38, J5).
+
+Every account has its own cron job with the random delay of EF-38 (see
+``paperwoob.cron``), so accounts sharing a schedule are spread out instead
+of all connecting at the same second.
+
+Jobs are rebuilt from the database every minute (and on demand): adding,
+disabling or rescheduling an account needs no restart. Scheduled runs are
+non-interactive (WM-50): a site asking for a code moves the account to
+"login required".
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import datetime
+from typing import Final
+from zoneinfo import ZoneInfo
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.interval import IntervalTrigger
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from paperwoob import settings_store
+from paperwoob.accounts import SECRET_MODE_ASK
+from paperwoob.config import Settings
+from paperwoob.cron import cron_trigger, validate_cron
+from paperwoob.db.models import Account
+from paperwoob.enums import AccountStatus, RunTrigger
+from paperwoob.sync.runner import SyncRunner
+from paperwoob.vault import Vault
+
+logger = logging.getLogger(__name__)
+
+#: Global schedule chosen in the interface when the environment does not set it.
+SCHEDULE_SETTING: Final = "schedule.global"
+#: Daily maintenance, at night, spread by the same jitter as the accounts.
+MAINTENANCE_CRON: Final = "20 3 * * *"
+RECONCILE_SECONDS: Final = 60
+#: Statuses that wait for a human: a scheduled run would only fail again, or
+#: lock the account on the website (wrong credentials).
+_WAITING: Final = frozenset(
+    {
+        AccountStatus.DISABLED,
+        AccountStatus.INVALID_CREDENTIALS,
+        AccountStatus.LOGIN_REQUIRED,
+        AccountStatus.ACTION_NEEDED,
+        AccountStatus.CONFIG_REVIEW,
+        AccountStatus.MODULE_TAMPERED,
+    }
+)
+
+
+def global_schedule(session: Session, settings: Settings) -> str:
+    """``PAPERWOOB_SCHEDULE`` when set, else the interface choice (EF-65)."""
+    if settings.schedule_locked:
+        return settings.schedule
+    stored = settings_store.get(session, SCHEDULE_SETTING)
+    try:
+        return validate_cron(stored) if stored else settings.schedule
+    except ValueError:
+        return settings.schedule
+
+
+def scheduled(account: Account) -> bool:
+    """Accounts that scheduled runs may start on their own."""
+    asks = any(mode == SECRET_MODE_ASK for mode in (account.secret_modes or {}).values())
+    return account.enabled and account.status not in _WAITING and not asks
+
+
+class Scheduler:
+    def __init__(
+        self,
+        settings: Settings,
+        engine: Engine,
+        vault: Vault,
+        runner: SyncRunner,
+        *,
+        maintenance: bool = True,
+    ) -> None:
+        self.settings = settings
+        self.engine = engine
+        self.vault = vault
+        self.runner = runner
+        self._timezone = ZoneInfo(settings.timezone)
+        self._jitter = int(settings.schedule_jitter.total_seconds())
+        self._maintenance = maintenance
+        self._lock = threading.Lock()
+        self._crons: dict[int, str] = {}
+        self._scheduler = BackgroundScheduler(
+            timezone=self._timezone,
+            daemon=True,
+            job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 3600},
+        )
+
+    # ------------------------------------------------------------------ lifecycle
+
+    def start(self) -> None:
+        self._scheduler.start()
+        self.reconcile()
+        self._scheduler.add_job(
+            self.reconcile, IntervalTrigger(seconds=RECONCILE_SECONDS), id="reconcile"
+        )
+        if self._maintenance:
+            self._scheduler.add_job(
+                self.run_maintenance,
+                cron_trigger(MAINTENANCE_CRON, self._timezone, self._jitter),
+                id="maintenance",
+            )
+        logger.info("scheduler started (%d account job(s))", len(self._crons))
+
+    def shutdown(self) -> None:
+        if self._scheduler.running:
+            self._scheduler.shutdown(wait=False)
+
+    # ------------------------------------------------------------------ jobs
+
+    def desired(self, session: Session) -> dict[int, str]:
+        default = global_schedule(session, self.settings)
+        result = {}
+        for account in session.scalars(select(Account)):
+            if not scheduled(account):
+                continue
+            try:
+                result[account.id] = (
+                    validate_cron(account.schedule) if account.schedule else default
+                )
+            except ValueError:
+                logger.warning("account %s: invalid schedule, global one used", account.id)
+                result[account.id] = default
+        return result
+
+    def reconcile(self) -> None:
+        """Make the account jobs match the database."""
+        with self._lock, Session(self.engine) as session:
+            wanted = self.desired(session)
+            for account_id in set(self._crons) - set(wanted):
+                self._remove(account_id)
+            for account_id, cron in wanted.items():
+                if self._crons.get(account_id) == cron:
+                    continue
+                self._scheduler.add_job(
+                    self.fire,
+                    cron_trigger(cron, self._timezone, self._jitter),
+                    args=[account_id],
+                    id=f"account-{account_id}",
+                    replace_existing=True,
+                )
+                self._crons[account_id] = cron
+            self._store_next_runs(session)
+
+    def _store_next_runs(self, session: Session) -> None:
+        """EF-60: the dashboard reads the next run of each account from the database."""
+        upcoming = self.next_runs()
+        for account in session.scalars(select(Account)):
+            account.next_run_at = upcoming.get(account.id)
+        session.commit()
+
+    def _remove(self, account_id: int) -> None:
+        job = self._scheduler.get_job(f"account-{account_id}")
+        if job is not None:
+            job.remove()
+        self._crons.pop(account_id, None)
+
+    def fire(self, account_id: int) -> None:
+        with Session(self.engine) as session:
+            account = session.get(Account, account_id)
+            if account is None or not scheduled(account):
+                return
+            name = account.name
+        if self.runner.submit(name, trigger=RunTrigger.SCHEDULE) is None:
+            logger.info("scheduled run of account %s skipped: already queued", account_id)
+        with self._lock, Session(self.engine) as session:
+            self._store_next_runs(session)
+
+    def next_runs(self) -> dict[int, datetime]:
+        """Next scheduled run of each account, jitter included (EF-60)."""
+        result = {}
+        for job in self._scheduler.get_jobs():
+            when = getattr(job, "next_run_time", None)  # unset until the scheduler runs
+            if job.id.startswith("account-") and when is not None:
+                result[int(job.id.removeprefix("account-"))] = when
+        return result
+
+    def run_maintenance(self) -> None:
+        from paperwoob.maintenance import run_maintenance  # noqa: PLC0415
+
+        try:
+            run_maintenance(self.settings, self.engine, self.vault, self.runner)
+        except Exception:
+            logger.exception("daily maintenance failed")

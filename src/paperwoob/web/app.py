@@ -84,6 +84,7 @@ def create_app(
     vault: Vault | None = None,
     runner: SyncRunner | None = None,
     limiter: RateLimiter | None = None,
+    schedule: bool = False,
 ) -> FastAPI:
     vault = vault or Vault(settings.secret_keys)
     services = Services(
@@ -103,7 +104,14 @@ def create_app(
                 services.install_token.ensure()  # EF-01: logged at start-up
         if services.runner is None:
             services.runner = SyncRunner(settings, engine, vault)
+        if schedule:
+            from paperwoob.scheduler import Scheduler  # noqa: PLC0415
+
+            services.scheduler = Scheduler(settings, engine, vault, services.runner)
+            services.scheduler.start()
         yield
+        if services.scheduler is not None:
+            services.scheduler.shutdown()
         services.runner.shutdown()
         # CT-10: on SIGTERM, stop the workers before the process exits.
         stopped = worker_registry.terminate_all()

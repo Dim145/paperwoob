@@ -644,6 +644,14 @@ def save_module_policy(ctx: CtxDep, name: str) -> Response:
         policy = ModuleUpdatePolicy(ctx.form.get("policy"))
     except ValueError:
         raise HTTPException(status_code=400) from None
+    current = ctx.db.get(Module, name)
+    if (
+        current is not None
+        and current.update_policy is ModuleUpdatePolicy.FROZEN
+        and policy is not ModuleUpdatePolicy.FROZEN
+    ):
+        # ES-24: unfreezing lets new module code in.
+        require_reauth(ctx, f"/modules/{name}")
     try:
         set_update_policy(ctx.db, name, policy, actor=ctx.actor)
     except ModuleInstallError as exc:

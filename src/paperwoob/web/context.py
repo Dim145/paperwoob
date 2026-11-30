@@ -41,6 +41,7 @@ from paperwoob.web.middleware import VIA_TRUSTED_PROXY_KEY
 from paperwoob.web.workers import ModuleInfoCache
 
 if TYPE_CHECKING:
+    from paperwoob.scheduler import Scheduler
     from paperwoob.sync.runner import SyncRunner
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ class Services:
     limiter: RateLimiter
     install_token: InstallToken
     runner: SyncRunner | None = None
+    scheduler: Scheduler | None = None
     #: Password accepted, TOTP pending (cookie ``paperwoob_login``).
     pending_logins: TTLStore[PendingLogin] = field(default_factory=lambda: TTLStore(300))
     #: Installation token accepted, administrator not created yet (EF-01).

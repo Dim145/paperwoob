@@ -84,7 +84,7 @@ design tokens).
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), reviewed |
-| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | next |
+| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | in progress (step 1 done 2026-11-30) |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
 ## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
@@ -315,6 +315,50 @@ setting. The existing `PAPERWOOB_WOOB_UPDATE_POLICY` and
     when the database update fails, disabled accounts left alone, SOCKS
     proxies refused cleanly, no second rollback to a faulty version,
     authentication before account lookups, alerts and icon cache cleared.
+
+## J5 plan (prepared 2026-11-30)
+
+Spec sections 5.4 (EF-30..38), 5.6 (EF-50..54), 5.8 (EF-70..72), 5.9
+(EF-80..82), ES-04, ES-23, ES-24, ES-31, ES-42, ES-43, and the items left by
+J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
+
+1. **Done (2026-11-30).** Scheduler (APScheduler 3, cron triggers): global
+   schedule editable in the settings unless `PAPERWOOB_SCHEDULE` is set
+   (EF-65), per-account schedule (EF-30), random delay per account up to the
+   jitter (EF-38), next runs on the dashboard (EF-60); daily maintenance:
+   integrity (WM-26), module updates by policy and relaunch (WM-23, WM-25),
+   Paperless rights (ES-31), retention purge (ES-43). `paperwoob.cron`,
+   `paperwoob.scheduler`, `paperwoob.maintenance`.
+2. Notifications (Apprise): URLs from the environment or the settings
+   (encrypted), events toggled one by one, test button, no personal data,
+   links from `PAPERWOOB_BASE_URL` (EF-70..72, ES-42).
+3. Interactive login (Figma 6:97): "Log in" button, questions with fields or
+   app validation, expiry after 10 minutes, answers never stored
+   (EF-50..54).
+4. Token API: tokens on the security page (shown once, hashed, prefix,
+   revocable, re-authentication), `POST /api/v1/sync`,
+   `POST /api/v1/accounts/{id}/sync`, `GET /api/v1/runs/{id}`, rate
+   limited, audited (EF-80..82, ES-04, ES-23, ES-30).
+5. End-of-milestone review.
+
+## Decisions taken during J5 (delegated by the maintainer)
+
+- APScheduler 3 numbers days of the week from Monday = 0 (`0 6 * * 1`
+  would fire on Tuesdays): `paperwoob.cron` converts the crontab
+  day-of-week field to day names. Expressions restricting both the day of
+  the month and the day of the week are refused (crontab ORs them,
+  APScheduler ANDs them).
+- One job per account (global or own schedule) with the jitter on each, so
+  accounts sharing a schedule start at different times; jobs are rebuilt
+  from the database every minute and on schedule changes; next runs are
+  stored in `accounts.next_run_at` for the dashboard.
+- Scheduled runs skip accounts that wait for a human (disabled, invalid
+  credentials, login required, action needed, configuration to review,
+  module altered) and those asking for a secret at each connection.
+- Daily maintenance at 03:20 (time zone `TZ`) plus the jitter: integrity,
+  updates following the policies then relaunch, Paperless rights, purge of
+  run logs, audit entries and expired questions. Each task is independent.
+- ES-24: unfreezing a module needs a re-authentication.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

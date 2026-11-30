@@ -74,7 +74,6 @@ _SIZE_RE: Final = re.compile(r"^(\d+)\s*([kmg]?)b?$", re.IGNORECASE)
 _HEX64_RE: Final = re.compile(r"^[0-9a-f]{64}$")
 _HEADER_RE: Final = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _HOST_RE: Final = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$")
-_CRON_FIELD_RE: Final = re.compile(r"^[0-9*/,\-A-Za-z?LW#]+$")
 
 _DURATION_UNITS: Final = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 _SIZE_UNITS: Final = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
@@ -115,6 +114,8 @@ class Settings:
     session_idle_timeout: timedelta
     session_max_age: timedelta
     schedule: str
+    #: Set in the environment: the interface shows it locked (EF-65).
+    schedule_locked: bool
     schedule_jitter: timedelta
     max_concurrent_syncs: int
     worker_timeout: timedelta
@@ -194,15 +195,10 @@ def parse_http_url(value: str, *, name: str) -> str:
 
 
 def parse_cron(value: str) -> str:
-    """Light validation of a 5-field cron expression.
+    """A 5-field cron expression with crontab semantics (see ``paperwoob.cron``)."""
+    from paperwoob.cron import validate_cron  # noqa: PLC0415 - keeps config imports light
 
-    The scheduler (APScheduler) performs the full validation when it is wired
-    in; this only rejects obviously malformed values early.
-    """
-    fields = value.split()
-    if len(fields) != 5 or not all(_CRON_FIELD_RE.match(f) for f in fields):
-        raise ValueError(f"invalid cron expression {value!r} (expected 5 fields)")
-    return " ".join(fields)
+    return validate_cron(value)
 
 
 def _split_list(value: str) -> list[str]:
@@ -430,6 +426,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         session_idle_timeout=session_idle_timeout,
         session_max_age=session_max_age,
         schedule=r.get("SCHEDULE", parse_cron, "0 6 * * 1"),
+        schedule_locked=r.raw("SCHEDULE") is not None,
         schedule_jitter=r.get("SCHEDULE_JITTER", parse_duration, timedelta(minutes=30)),
         max_concurrent_syncs=r.int_range("MAX_CONCURRENT_SYNCS", 1, 1, 8),
         worker_timeout=worker_timeout,

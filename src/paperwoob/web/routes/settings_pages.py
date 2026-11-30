@@ -10,10 +10,12 @@ from starlette.responses import Response
 
 from paperwoob import settings_store
 from paperwoob.classification import CUSTOM_FIELD_SOURCES, WOOB_DOCUMENT_TYPES
+from paperwoob.cron import validate_cron
 from paperwoob.db.models import CustomFieldMapping, TypeMapping
 from paperwoob.messages import N_
 from paperwoob.paperless import configure
 from paperwoob.paperless.target import env_locked
+from paperwoob.scheduler import SCHEDULE_SETTING, global_schedule
 from paperwoob.web import paperless_ui
 from paperwoob.web.context import LANGUAGE_SETTING, Ctx, page_context, require_reauth, require_user
 from paperwoob.web.i18n import LANGUAGES
@@ -25,6 +27,7 @@ MESSAGES: Final = {
     "saved": N_("Settings saved."),
     "paperless_ok": N_("Connected to Paperless: the token can be used."),
     "language": N_("Language changed."),
+    "schedule": N_("Schedule saved."),
 }
 _TAG_MAX: Final = 128
 
@@ -34,6 +37,8 @@ def _render(
     *,
     outcome: configure.CheckOutcome | None = None,
     error: str = "",
+    schedule_error: str = "",
+    schedule_value: str | None = None,
     status_code: int = 200,
 ) -> Response:
     lists = paperless_ui.load(ctx)
@@ -63,7 +68,12 @@ def _render(
         field_sources=CUSTOM_FIELD_SOURCES,
         system_tag=settings_store.system_tag(ctx.db) or "",
         year_tag=settings_store.year_tag(ctx.db),
-        schedule=ctx.settings.schedule,
+        schedule=schedule_value
+        if schedule_value is not None
+        else global_schedule(ctx.db, ctx.settings),
+        schedule_locked=ctx.settings.schedule_locked,
+        schedule_error=schedule_error,
+        timezone=ctx.settings.timezone,
         jitter=ctx.settings.schedule_jitter,
         messages=MESSAGES,
     )
@@ -141,6 +151,31 @@ def save_classification(ctx: CtxDep) -> Response:
     ctx.audit("settings.changed", target="classification")
     ctx.db.commit()
     return ctx.redirect("/settings?msg=saved#classification")
+
+
+@router.post("/settings/schedule")
+def save_schedule(ctx: CtxDep) -> Response:
+    """EF-30, EF-65: the global schedule, unless the environment sets it."""
+    require_user(ctx)
+    if ctx.settings.schedule_locked:
+        return ctx.redirect("/settings#schedule")
+    value = ctx.form.get("schedule")[:200]
+    try:
+        expression = validate_cron(value)
+    except ValueError:
+        return _render(
+            ctx,
+            schedule_error=ctx.t.gettext(
+                "This is not a valid cron expression (five fields, for example 0 6 * * 1)."
+            ),
+            schedule_value=value,
+            status_code=400,
+        )
+    settings_store.set_value(ctx.db, SCHEDULE_SETTING, expression, actor=ctx.actor)
+    ctx.db.commit()
+    if ctx.services.scheduler is not None:
+        ctx.services.scheduler.reconcile()
+    return ctx.redirect("/settings?msg=schedule#schedule")
 
 
 @router.post("/settings/language")

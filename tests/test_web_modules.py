@@ -159,6 +159,13 @@ def test_code_changes_need_a_recent_reauthentication(web: Web) -> None:
     ui.post("/modules/check")
     ui.get("/modules")
     _forget_reauth(web)
+    with Session(web.engine) as db:
+        db.add(
+            Module(name="frozen", installed_version=OLD, update_policy=ModuleUpdatePolicy.FROZEN)
+        )
+        db.commit()
+    unfreeze = ui.post("/modules/frozen/policy", {"policy": "inherit"})
+    assert unfreeze.headers["location"].startswith("/reauth")  # ES-24
     for path in (
         "/modules/bouygues/install",
         "/modules/update",

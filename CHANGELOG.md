@@ -6,6 +6,20 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — J5 (in progress)
+
+- Scheduled synchronisations (EF-30, EF-38): a global cron schedule, set in
+  the settings unless `PAPERWOOB_SCHEDULE` fixes it, which each account can
+  replace; every account starts at a random delay up to
+  `PAPERWOOB_SCHEDULE_JITTER`; the dashboard shows the next runs. Crontab
+  semantics are kept (APScheduler 3 numbers week days from Monday).
+- Daily maintenance: module integrity (WM-26), module updates following the
+  update policies, then the accounts whose module was failing run again
+  (WM-23, WM-25), check of the Paperless token rights (ES-31), purge of run
+  logs and audit entries past their retention (ES-43).
+- New runtime dependency: APScheduler 3 (spec 3.2).
+- Unfreezing a module now asks for the password again (ES-24).
+
 ### Added — J4 (woob management)
 
 - Signed repositories (WM-10, CT-02): `paperwoob.modules` downloads

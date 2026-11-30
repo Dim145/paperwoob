@@ -22,6 +22,7 @@ classifiers = [
 # Every runtime dependency must be justified in the commit that adds it.
 dependencies = [
     "alembic>=1.16",      # schema migrations (spec 3.2)
+    "apscheduler>=3.11,<4", # cron triggers of the global and per-account schedules (spec 3.2)
     "argon2-cffi>=25.1",
     "cryptography>=46",   # AES-256-GCM + HKDF for the vault (spec 3.2, ES-01, ES-07)
     "fastapi>=0.120",     # web framework (spec 3.2)
@@ -112,7 +113,7 @@ mypy_path = "src"
 packages = ["paperwoob"]
 
 [[tool.mypy.overrides]]
-module = ["woob.*"]
+module = ["woob.*", "apscheduler.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

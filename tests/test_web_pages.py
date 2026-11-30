@@ -622,3 +622,39 @@ def test_module_page_lists_parameters_and_review_fields_stand_out(
         db.commit()
     form = ui.get(f"/accounts/{account_id}/edit").text
     assert "New or changed by the last module update" in form
+
+
+# ---------------------------------------------------------- schedules (EF-30, EF-65)
+
+
+def test_global_and_account_schedules(
+    ui: Browser, web_engine: Engine, web_settings: Settings, fake_login: str
+) -> None:
+    page = ui.get("/settings").text
+    assert 'name="schedule" value="0 6 * * 1"' in page
+    bad = ui.post("/settings/schedule", {"schedule": "every monday"})
+    assert bad.status_code == 400 and "not a valid cron expression" in bad.text
+    ui.get("/settings")
+    assert (
+        ui.post("/settings/schedule", {"schedule": "30 7 * * 1-5"})
+        .headers["location"]
+        .startswith("/settings?msg=schedule")
+    )
+    assert 'value="30 7 * * 1-5"' in ui.get("/settings").text
+
+    account_id = _account(web_engine, web_settings, "Operator", fake_login)
+    detail = ui.get(f"/accounts/{account_id}").text
+    assert 'placeholder="30 7 * * 1-5"' in detail
+    wrong = ui.post(f"/accounts/{account_id}/schedule", {"schedule": "0 6 1 * 1"})
+    assert wrong.status_code == 400
+    ui.get(f"/accounts/{account_id}")
+    saved = ui.post(f"/accounts/{account_id}/schedule", {"schedule": "0 9 * * 6"})
+    assert saved.headers["location"] == f"/accounts/{account_id}?msg=schedule"
+    with Session(web_engine) as db:
+        account = db.get(Account, account_id)
+        assert account is not None and account.schedule == "0 9 * * 6"
+    ui.get(f"/accounts/{account_id}")
+    ui.post(f"/accounts/{account_id}/schedule", {"schedule": ""})
+    with Session(web_engine) as db:
+        account = db.get(Account, account_id)
+        assert account is not None and account.schedule is None

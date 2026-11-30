@@ -126,6 +126,18 @@
           <div class="row-main"><span class="t-strong">{{ _("Website session") }}</span><span class="t-small t-muted">{{ _("Forget it to force a new login at the next run.") }}</span></div>
           <form method="post" action="/accounts/{{ account.id }}/forget-session">{{ m.csrf() }}<button class="btn btn-secondary btn-small" type="submit">{{ _("Forget") }}</button></form>
         </div>
+        <div class="row">
+          <form class="form schedule-form" method="post" action="/accounts/{{ account.id }}/schedule">
+            {{ m.csrf() }}
+            <div class="field">
+              <label for="account-schedule">{{ _("Schedule (cron)") }}</label>
+              <input id="account-schedule" class="mono" name="schedule" value="{{ schedule_value }}" placeholder="{{ global_schedule }}" maxlength="100" autocomplete="off" aria-describedby="account-schedule-help"{% if schedule_error %} aria-invalid="true" aria-errormessage="account-schedule-error"{% endif %}>
+              <p class="field-help" id="account-schedule-help">{{ _("Empty: the global schedule ({cron}).", cron=global_schedule) }} {% if account.next_run_at %}{{ _("Next collection: {when}.", when=t.moment(account.next_run_at)) }}{% else %}{{ _("Not scheduled: disabled, waiting for you, or asking for a secret at each connection.") }}{% endif %}</p>
+              {% if schedule_error %}<p class="field-error" id="account-schedule-error">{{ schedule_error }}</p>{% endif %}
+            </div>
+            <div class="actions"><button class="btn btn-secondary btn-small" type="submit">{{ _("Save") }}</button></div>
+          </form>
+        </div>
         <div class="row row-center">
           <div class="row-main"><span class="t-strong">{{ _("Diagnostic") }}</span><span class="t-small t-muted">{{ _("Capture the website exchanges to report a module problem.") }}</span></div>
           <a class="btn btn-secondary btn-small" href="/accounts/{{ account.id }}/diagnostic">{{ _("Open") }}</a>

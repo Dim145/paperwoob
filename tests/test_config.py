@@ -283,10 +283,14 @@ def test_parse_bool_invalid() -> None:
 
 def test_parse_cron() -> None:
     assert parse_cron(" 0  6 * * 1 ") == "0 6 * * 1"
-    with pytest.raises(ValueError, match="invalid cron"):
+    with pytest.raises(ValueError, match="five fields"):
         parse_cron("0 6 * *")
-    with pytest.raises(ValueError, match="invalid cron"):
-        parse_cron("0 6 * * 1; rm")
+    with pytest.raises(ValueError, match="invalid"):
+        parse_cron("0 6 * * 1;rm")
+    with pytest.raises(ValueError, match="not both"):
+        parse_cron("0 6 1 * 1")
+    with pytest.raises(ValueError, match="invalid"):
+        parse_cron("61 6 * * *")
 
 
 @pytest.mark.parametrize(

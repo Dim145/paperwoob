@@ -49,7 +49,7 @@ def _register_secrets(settings: Settings) -> None:
 
 
 def _uvicorn_config(settings: Settings) -> uvicorn.Config:
-    app = create_app(settings, create_db_engine(settings.database_path))
+    app = create_app(settings, create_db_engine(settings.database_path), schedule=True)
     trusted = [str(network) for network in settings.trusted_proxies]
     return uvicorn.Config(
         app,

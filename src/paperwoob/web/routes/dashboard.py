@@ -20,6 +20,7 @@ from paperwoob.messages import N_
 from paperwoob.modules.catalogue import KEYRING_ALERT
 from paperwoob.modules.integrity import TAMPERED_ALERT
 from paperwoob.sandbox.landlock import abi_version
+from paperwoob.scheduler import global_schedule
 from paperwoob.sync.engine import PAPERLESS_ALERT
 from paperwoob.web import paperless_ui, workers
 from paperwoob.web.context import SETUP_DONE_SETTING, Ctx, page_context, require_user
@@ -218,7 +219,7 @@ def dashboard(ctx: CtxDep) -> Response:
             )
             or 0
         ),
-        schedule=ctx.settings.schedule,
+        schedule=global_schedule(ctx.db, ctx.settings),
         landlock_abi=abi,
         last_run=last_run,
         setup_unfinished=settings_store.get(ctx.db, SETUP_DONE_SETTING) != "1",

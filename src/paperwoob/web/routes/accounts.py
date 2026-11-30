@@ -53,6 +53,7 @@ MESSAGES: Final = {
     "no_paperless": N_("Configure Paperless in the settings first."),
     "paperless_suspended": N_("Paperless refused the API token: fix it in the settings first."),
     "deleted": N_("Account deleted."),
+    "schedule": N_("Schedule saved."),
     "diagnostic_started": N_("Diagnostic started. Refresh this page to follow it."),
     "diagnostic_gone": N_("This archive was already downloaded or has expired."),
 }
@@ -351,8 +352,16 @@ def account_detail(ctx: CtxDep, account_id: int) -> Response:
 
 
 def _detail_page(
-    ctx: Ctx, account: Account, *, errors: list[str] | None = None, status_code: int = 200
+    ctx: Ctx,
+    account: Account,
+    *,
+    errors: list[str] | None = None,
+    status_code: int = 200,
+    schedule_error: str = "",
+    schedule_value: str | None = None,
 ) -> Response:
+    from paperwoob.scheduler import global_schedule  # noqa: PLC0415
+
     subs = list(
         ctx.db.scalars(
             select(Subscription)
@@ -408,7 +417,38 @@ def _detail_page(
         messages=MESSAGES,
         system_tag=settings_store.system_tag(ctx.db),
         year_tag=settings_store.year_tag(ctx.db),
+        global_schedule=global_schedule(ctx.db, ctx.settings),
+        schedule_value=account.schedule or "" if schedule_value is None else schedule_value,
+        schedule_error=schedule_error,
     )
+
+
+@router.post("/{account_id}/schedule")
+def save_schedule(ctx: CtxDep, account_id: int) -> Response:
+    """EF-30: an account may replace the global schedule."""
+    from paperwoob.cron import validate_cron  # noqa: PLC0415
+
+    account = _account(ctx, account_id)
+    value = ctx.form.get("schedule")[:200].strip()
+    if value:
+        try:
+            value = validate_cron(value)
+        except ValueError:
+            return _detail_page(
+                ctx,
+                account,
+                status_code=400,
+                schedule_value=value,
+                schedule_error=ctx.t.gettext(
+                    "This is not a valid cron expression (five fields, for example 0 6 * * 1)."
+                ),
+            )
+    account.schedule = value or None
+    ctx.audit("account.schedule", target=account.name, schedule=account.schedule or "global")
+    ctx.db.commit()
+    if ctx.services.scheduler is not None:
+        ctx.services.scheduler.reconcile()
+    return ctx.redirect(f"/accounts/{account.id}?msg=schedule")
 
 
 # --------------------------------------------------------------------------- synchronisation
