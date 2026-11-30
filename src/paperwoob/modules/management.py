@@ -332,6 +332,8 @@ class UpdateReport:
     reviews: dict[str, list[str]] = field(default_factory=dict)
     #: Accounts to run again because their module was failing (WM-25).
     relaunch: list[str] = field(default_factory=list)
+    #: Not updated because workers were using the modules (WM-25): try again.
+    busy: list[str] = field(default_factory=list)
     skipped: bool = False
 
 
@@ -398,6 +400,8 @@ def update_modules(
         ) as exc:
             # One module that cannot be updated now does not stop the others.
             report.errors.append(f"{module.name}: {exc}")
+            if isinstance(exc, ModulesBusyError):
+                report.busy.append(module.name)
             continue
         report.updated.extend(results)
         if vault is not None:

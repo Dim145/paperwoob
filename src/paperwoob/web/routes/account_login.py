@@ -16,9 +16,10 @@ from fastapi import APIRouter, Depends
 from starlette.responses import Response
 
 from paperwoob.accounts import AccountService
-from paperwoob.db.models import Account, PendingInteraction
-from paperwoob.enums import InteractionKind
+from paperwoob.db.models import Account, PendingInteraction, Run
+from paperwoob.enums import AccountStatus, InteractionKind, RunStatus
 from paperwoob.providers.base import ConfigField
+from paperwoob.sync import batch
 from paperwoob.web.context import Ctx, page_context, require_user
 from paperwoob.web.routes.accounts import _account, _asked_secrets, _detail_page, _start
 
@@ -26,19 +27,36 @@ router = APIRouter(prefix="/accounts")
 CtxDep = Annotated[Ctx, Depends(page_context)]
 
 
-def _state(ctx: Ctx, account: Account) -> dict[str, Any]:
+def _state(ctx: Ctx, account: Account, run_id: int) -> dict[str, Any]:
     pending = ctx.services.interactions.pending(ctx.db, account.id)
-    runner = ctx.services.runner
-    running = runner is not None and runner.is_queued(account.name)
-    fields: list[ConfigField] = []
+    run = ctx.db.get(Run, run_id) if run_id else None
+    if run is not None and run.account_id != account.id:
+        run = None
+    if run is not None:
+        running = run.status in batch.ACTIVE
+    else:
+        runner = ctx.services.runner
+        running = runner is not None and runner.is_queued(account.name)
+    # (index in the question, field): the answer form names fields by index.
+    fields: list[tuple[int, ConfigField]] = []
     if pending is not None:
-        for raw in pending.fields:
+        for index, raw in enumerate(pending.fields):
             try:
-                fields.append(ConfigField.model_validate(raw))
+                fields.append((index, ConfigField.model_validate(raw)))
             except ValueError:
                 continue
+    state = "question" if pending else "running" if running else "done"
+    succeeded = (
+        run.status in (RunStatus.SUCCEEDED, RunStatus.PARTIAL)
+        if run is not None
+        else account.status is AccountStatus.OK
+    )
     return {
-        "state": "question" if pending else "running" if running else "done",
+        "state": state,
+        # Changes when the window must be redrawn (HTMX polling).
+        "key": f"{state}-{pending.id if pending else 0}",
+        "run": run.id if run is not None else 0,
+        "succeeded": succeeded,
         "pending": pending,
         "app": pending is not None and pending.kind is InteractionKind.APP_VALIDATION,
         "fields": fields,
@@ -57,16 +75,25 @@ def start(ctx: CtxDep, account_id: int) -> Response:
 
 
 @router.get("/{account_id}/login")
-def window(ctx: CtxDep, account_id: int) -> Response:
+def window(ctx: CtxDep, account_id: int, run: int = 0) -> Response:
     account = _account(ctx, account_id)
-    return _detail_page(ctx, account, login=_state(ctx, account))
+    return _detail_page(ctx, account, login=_state(ctx, account, run))
 
 
 @router.get("/{account_id}/login/panel")
-def panel(ctx: CtxDep, account_id: int) -> Response:
-    """The window's content, polled while the run connects."""
+def panel(ctx: CtxDep, account_id: int, run: int = 0, key: str = "") -> Response:
+    """The window's content, polled while the run connects. Nothing is
+    swapped while it stays the same (keeps the focus, HTMX ignores 204)."""
     account = _account(ctx, account_id)
-    return ctx.render("accounts/_login_panel.html", account=account, login=_state(ctx, account))
+    state = _state(ctx, account, run)
+    if key and key == state["key"]:
+        return Response(status_code=204)
+    return ctx.render("accounts/_login_panel.html", account=account, login=state)
+
+
+def _back(account: Account, run: str) -> str:
+    target = f"/accounts/{account.id}/login"
+    return f"{target}?run={run}" if run.isdigit() and len(run) < 12 else target
 
 
 def _interaction(ctx: Ctx, account: Account, interaction_id: int) -> PendingInteraction | None:
@@ -79,9 +106,8 @@ def answer(ctx: CtxDep, account_id: int, interaction_id: int) -> Response:
     """EF-51: the answers go to the waiting run, never to the database."""
     account = _account(ctx, account_id)
     row = _interaction(ctx, account, interaction_id)
-    back = f"/accounts/{account.id}/login"
     if row is None:
-        return ctx.redirect(back)
+        return ctx.redirect(_back(account, ctx.form.get("run")))
     values: dict[str, str] = {}
     for index, raw in enumerate(row.fields):
         key = raw.get("key") if isinstance(raw, dict) else None
@@ -90,7 +116,7 @@ def answer(ctx: CtxDep, account_id: int, interaction_id: int) -> Response:
     if ctx.services.interactions.answer(account.id, row.id, values):
         ctx.audit("account.login_answered", target=account.name)
         ctx.db.commit()
-    return ctx.redirect(back)
+    return ctx.redirect(_back(account, ctx.form.get("run")))
 
 
 @router.post("/{account_id}/login/{interaction_id}/cancel")
@@ -100,4 +126,4 @@ def cancel(ctx: CtxDep, account_id: int, interaction_id: int) -> Response:
     row = _interaction(ctx, account, interaction_id)
     if row is not None:
         ctx.services.interactions.cancel(account.id, row.id)
-    return ctx.redirect(f"/accounts/{account.id}/login")
+    return ctx.redirect(_back(account, ctx.form.get("run")))

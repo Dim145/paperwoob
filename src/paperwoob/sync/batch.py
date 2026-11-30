@@ -16,7 +16,7 @@ from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from paperwoob.db.models import Account, Run
-from paperwoob.enums import RunMode, RunStatus, RunTrigger
+from paperwoob.enums import AccountStatus, RunMode, RunStatus, RunTrigger
 
 ACTIVE: Final = frozenset({RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING_INTERACTION})
 _MAX_REASON: Final = 500
@@ -36,6 +36,7 @@ def queue_run(
         mode=RunMode.NORMAL,
         status=RunStatus.QUEUED,
         parent_id=parent.id if parent is not None else None,
+        by_server=True,
     )
     session.add(run)
     session.flush()
@@ -50,6 +51,7 @@ def global_run(session: Session, trigger: RunTrigger) -> Run:
         mode=RunMode.NORMAL,
         status=RunStatus.RUNNING,
         started_at=_now(),
+        by_server=True,
     )
     session.add(run)
     session.flush()
@@ -103,30 +105,51 @@ def after_run(engine: Engine, run_id: int) -> None:
     with Session(engine) as session:
         run = session.get(Run, run_id)
         if run is None:
-            return
-        if run.status is RunStatus.QUEUED:
+            # Deleted with its account meanwhile: its global run may be over.
+            for parent_id in session.scalars(
+                select(Run.id).where(Run.account_id.is_(None), Run.status.in_(ACTIVE))
+            ).all():
+                finish_parent(session, parent_id)
+        elif run.status is RunStatus.QUEUED:
             cancel_queued(session, run_id, "the run did not start")
         elif run.parent_id is not None:
             finish_parent(session, run.parent_id)
 
 
 def abandon_unfinished(engine: Engine, stale_before: datetime) -> int:
-    """At start-up: queued runs belonged to the previous process's queue and
-    end as cancelled; runs started before ``stale_before`` (twice the worker
-    time limit) as failed. Global runs then end with their children. Returns
-    how many runs were closed."""
+    """At start-up, close what the previous server left: its queued and
+    started runs (its queue and threads are gone), restoring the status of
+    the accounts they had locked; and runs of other processes (command line)
+    started before ``stale_before``. Global runs then end with their
+    children. Returns how many account runs were closed."""
     with Session(engine) as session:
         now = _now()
-        closed = session.execute(
-            update(Run)
-            .where(Run.status == RunStatus.QUEUED, Run.account_id.is_not(None))
-            .values(status=RunStatus.CANCELLED, finished_at=now, log="not started: restart")
+        server_runs = list(
+            session.scalars(
+                select(Run).where(
+                    Run.status.in_(ACTIVE), Run.account_id.is_not(None), Run.by_server.is_(True)
+                )
+            )
         )
+        for run in server_runs:
+            started = run.status is not RunStatus.QUEUED
+            run.status = RunStatus.FAILED if started else RunStatus.CANCELLED
+            run.finished_at = now
+            run.log = (run.log + "\n" if run.log else "") + "interrupted: paperwoob restarted"
+            account = session.get(Account, run.account_id) if started else None
+            if account is not None and account.status is AccountStatus.SYNCING:
+                try:
+                    account.status = AccountStatus(run.previous_status or "")
+                except ValueError:
+                    account.status = AccountStatus.NEW
+                if account.status is AccountStatus.SYNCING:
+                    account.status = AccountStatus.NEW
         stale = session.execute(
             update(Run)
             .where(
                 Run.status.in_([RunStatus.RUNNING, RunStatus.WAITING_INTERACTION]),
                 Run.account_id.is_not(None),
+                Run.by_server.is_(False),
                 Run.started_at < stale_before,
             )
             .values(status=RunStatus.FAILED, finished_at=now)
@@ -137,4 +160,4 @@ def abandon_unfinished(engine: Engine, stale_before: datetime) -> int:
         ).all()
         for parent_id in parents:
             finish_parent(session, parent_id)
-        return int(getattr(closed, "rowcount", 0) or 0) + int(getattr(stale, "rowcount", 0) or 0)
+        return len(server_runs) + int(getattr(stale, "rowcount", 0) or 0)

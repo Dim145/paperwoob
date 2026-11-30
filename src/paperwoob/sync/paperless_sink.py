@@ -8,6 +8,7 @@ checked again at the next synchronisation.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -74,8 +75,12 @@ class PaperlessSink:
         poll_interval: float = 3.0,
         max_poll_interval: float = 30.0,
         sleep: Callable[[float], None] = time.sleep,
+        stop: threading.Event | None = None,
     ) -> None:
         self.client = client
+        #: Set when the server stops: unfinished tasks are followed at the
+        #: next run instead (EF-40).
+        self.stop = stop
         self.poll_timeout = poll_timeout
         self.poll_interval = poll_interval
         self.max_poll_interval = max_poll_interval
@@ -227,11 +232,15 @@ class PaperlessSink:
                 self._update(doc, counters)
             session.commit()
             still = [d for d in pending if d.status is DocumentStatus.UPLOADED]
-            if not still or time.monotonic() >= deadline:
+            stopping = self.stop is not None and self.stop.is_set()
+            if not still or stopping or time.monotonic() >= deadline:
                 counters["pending"] = len(still)
                 return counters
             # Back off: a large first import must not hammer Paperless.
-            self.sleep(interval)
+            if self.stop is not None:
+                self.stop.wait(interval)
+            else:
+                self.sleep(interval)
             interval = min(interval * 1.5, self.max_poll_interval)
 
     def _update(self, doc: Document, counters: dict[str, int]) -> None:

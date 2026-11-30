@@ -126,6 +126,8 @@ def create_app(
             )
             services.scheduler.start()
         yield
+        # Runs waiting for an answer end at once, so the process can exit.
+        services.interactions.cancel_all()
         if services.scheduler is not None:
             services.scheduler.shutdown()
         if services.notifier is not None:

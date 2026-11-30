@@ -22,7 +22,7 @@ classifiers = [
 # Every runtime dependency must be justified in the commit that adds it.
 dependencies = [
     "alembic>=1.16",      # schema migrations (spec 3.2)
-    "apprise>=1.9",       # notifications to ntfy, Gotify, e-mail... (spec 3.2, EF-70)
+    "apprise>=2.3,<3",    # notifications to ntfy, Gotify, e-mail... (spec 3.2, EF-70)
     "apscheduler>=3.11,<4", # cron triggers of the global and per-account schedules (spec 3.2)
     "argon2-cffi>=25.1",
     "cryptography>=46",   # AES-256-GCM + HKDF for the vault (spec 3.2, ES-01, ES-07)

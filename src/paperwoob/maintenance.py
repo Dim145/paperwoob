@@ -47,12 +47,16 @@ class MaintenanceReport:
     failures: list[str] = field(default_factory=list)
 
 
-def _task(report: MaintenanceReport, name: str, action: Callable[[], None]) -> None:
+def _task(
+    report: MaintenanceReport, session: Session, name: str, action: Callable[[], None]
+) -> None:
     try:
         action()
     except Exception:
         logger.exception("daily maintenance: %s failed", name)
         report.failures.append(name)
+        # Neither a failed transaction nor half-done changes reach the next task.
+        session.rollback()
 
 
 def purge(session: Session, settings: Settings, now: datetime | None = None) -> tuple[int, int]:
@@ -73,6 +77,19 @@ def purge(session: Session, settings: Settings, now: datetime | None = None) -> 
     return int(getattr(runs, "rowcount", 0) or 0), int(getattr(audit, "rowcount", 0) or 0)
 
 
+def run_updates(
+    session: Session, settings: Settings, vault: Vault, runner: SyncRunner | None
+) -> UpdateReport:
+    """WM-23/WM-25: updates following the policies, then failing accounts run again."""
+    report = update_modules(
+        session, settings, actor="auto-update", honour_policies=True, vault=vault
+    )
+    if runner is not None:
+        for name in report.relaunch:
+            runner.submit(name, trigger=RunTrigger.SCHEDULE)
+    return report
+
+
 def run_maintenance(
     settings: Settings, engine: Engine, vault: Vault, runner: SyncRunner | None
 ) -> MaintenanceReport:
@@ -83,12 +100,7 @@ def run_maintenance(
             report.integrity = verify_installed(session, settings, actor=ACTOR)
 
         def updates() -> None:
-            report.updates = update_modules(
-                session, settings, actor="auto-update", honour_policies=True, vault=vault
-            )
-            if runner is not None:
-                for name in report.updates.relaunch:
-                    runner.submit(name, trigger=RunTrigger.SCHEDULE)
+            report.updates = run_updates(session, settings, vault, runner)
 
         def paperless() -> None:
             if resolve_target(settings, session, vault) is not None:
@@ -98,10 +110,10 @@ def run_maintenance(
         def retention() -> None:
             report.deleted_runs, report.deleted_audit = purge(session, settings)
 
-        _task(report, "integrity", integrity)
-        _task(report, "module updates", updates)
-        _task(report, "Paperless rights", paperless)
-        _task(report, "retention", retention)
+        _task(report, session, "integrity", integrity)
+        _task(report, session, "module updates", updates)
+        _task(report, session, "Paperless rights", paperless)
+        _task(report, session, "retention", retention)
     logger.info(
         "daily maintenance done: %d run log(s) and %d audit entr(ies) purged%s",
         report.deleted_runs,

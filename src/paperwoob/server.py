@@ -38,6 +38,18 @@ def _fail(message: str) -> int:
     return 2
 
 
+def _check_notification_urls(settings: Settings) -> None:
+    """``PAPERWOOB_APPRISE_URLS`` follows the rules of the interface (ES-52, ES-42)."""
+    if not settings.apprise_urls:
+        return
+    from paperwoob.notifications import NotificationError, validate_urls  # noqa: PLC0415
+
+    try:
+        validate_urls(" ".join(url.reveal() for url in settings.apprise_urls))
+    except NotificationError as exc:
+        raise ConfigError([f"PAPERWOOB_APPRISE_URLS: {exc}"]) from None
+
+
 def _register_secrets(settings: Settings) -> None:
     """Make every configured secret maskable in logs (ES-06)."""
     for key in settings.secret_keys:
@@ -78,6 +90,7 @@ def serve() -> int:
     # 2. Configuration, then drop secrets from the environment.
     try:
         settings = load_settings()
+        _check_notification_urls(settings)
     except ConfigError as exc:
         return _fail(exc.render())
     scrub_secret_environment()

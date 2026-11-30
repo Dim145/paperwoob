@@ -194,7 +194,14 @@ def status_after_error(kind: ErrorKind, previous: AccountStatus, consecutive: in
 
 
 def _start_run(
-    session: Session, account: Account, trigger: RunTrigger, mode: RunMode, run_id: int | None
+    session: Session,
+    account: Account,
+    trigger: RunTrigger,
+    mode: RunMode,
+    run_id: int | None,
+    *,
+    previous: AccountStatus,
+    server: bool,
 ) -> Run:
     """The run row, created now or queued beforehand (API). Commits."""
     queued = session.get(Run, run_id) if run_id is not None else None
@@ -204,16 +211,19 @@ def _start_run(
     run.mode = mode
     run.status = RunStatus.RUNNING
     run.started_at = _now()
+    run.by_server = server
+    run.previous_status = previous.value
     session.add(run)
     session.commit()
     return run
 
 
 def _remembering(
-    handler: InteractionHandler, keys: set[str], session: Session, run: Run
+    handler: InteractionHandler, keys: set[str], session: Session, account: Account, run: Run
 ) -> InteractionHandler:
     """Note the fields the website asked for during an interactive run; the
-    run shows "waiting for an answer" meanwhile."""
+    run shows "waiting for an answer" meanwhile, and the account's lock is
+    refreshed after the wait (it is taken over when it looks stale)."""
 
     def ask(question: Question) -> dict[str, str] | None:
         keys.update(f.key for f in question.fields)
@@ -223,6 +233,7 @@ def _remembering(
             return handler(question)
         finally:
             run.status = RunStatus.RUNNING
+            account.updated_at = _now()
             session.commit()
 
     return ask
@@ -235,9 +246,9 @@ def _refused_answer(error: ProviderError, asked_keys: set[str]) -> ProviderError
     account then needs a new login, not new credentials."""
     bad = set(error.bad_fields or ())
     if error.kind is ErrorKind.INVALID_CREDENTIALS and bad and bad <= asked_keys:
-        return ProviderError(
-            ErrorKind.INTERACTION_REQUIRED, "The website refused the answer to its question."
-        )
+        from paperwoob.interactions import REFUSED_MESSAGE  # noqa: PLC0415
+
+        return ProviderError(ErrorKind.INTERACTION_REQUIRED, REFUSED_MESSAGE)
     return error
 
 
@@ -271,8 +282,11 @@ class SyncEngine:
         *,
         extra_module_dirs: Sequence[Path] = (),
         options: WorkerOptions | None = None,
+        server: bool = False,
     ) -> None:
         self.settings = settings
+        #: Runs of the server are closed when it restarts (``batch``).
+        self.server = server
         self.engine = engine
         self.vault = vault
         self.sink = sink
@@ -346,13 +360,21 @@ class SyncEngine:
             self._preflight(session, accounts, account, asked_secrets or {})
             previous = self._acquire(session, account)
             run = _start_run(
-                session, account, trigger, _run_mode(dry_run=dry_run, diagnostic=diagnostic), run_id
+                session,
+                account,
+                trigger,
+                _run_mode(dry_run=dry_run, diagnostic=diagnostic),
+                run_id,
+                previous=previous,
+                server=self.server,
             )
             report = SyncReport(run_id=run.id, status=RunStatus.RUNNING)
             log: list[str] = []
             asked_keys: set[str] = set()
             if interaction_handler is not None:
-                interaction_handler = _remembering(interaction_handler, asked_keys, session, run)
+                interaction_handler = _remembering(
+                    interaction_handler, asked_keys, session, account, run
+                )
             try:
                 self._run(
                     session,

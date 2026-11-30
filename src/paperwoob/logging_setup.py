@@ -151,6 +151,12 @@ class RedactingFormatter(logging.Formatter):
     alone: ``paperwoob.auth.install: No administrator`` would otherwise read
     as a sensitive ``key: value`` pair and lose its first word."""
 
+    def format(self, record: logging.LogRecord) -> str:
+        if record.exc_text:
+            # Cached by another formatter, maybe without masking.
+            record.exc_text = redact(record.exc_text)
+        return super().format(record)
+
     def formatMessage(self, record: logging.LogRecord) -> str:  # noqa: N802 - logging API
         record.message = redact(record.message)
         return super().formatMessage(record)

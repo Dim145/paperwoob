@@ -33,7 +33,7 @@
 {{ m.flash(message, messages) }}
 {{ m.errors_box(errors) }}
 {% if account.status_message and attention %}
-<div class="alert alert-attention" role="status"><p>{{ account.status_message }}{% if bug_report %} <a href="/accounts/{{ account.id }}/bug-report">{{ _("Prepare a bug report for woob") }}</a>{% endif %}</p></div>
+<div class="alert alert-attention" role="status"><p>{{ _(account.status_message) }}{% if bug_report %} <a href="/accounts/{{ account.id }}/bug-report">{{ _("Prepare a bug report for woob") }}</a>{% endif %}</p></div>
 {% endif %}
 
 <div class="columns">

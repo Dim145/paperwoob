@@ -9,6 +9,7 @@ Tuesdays), so the day-of-week field is converted to day names first.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Final
 from zoneinfo import ZoneInfo
 
@@ -18,12 +19,13 @@ _DAY_NAMES: Final = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
 
 
 def _crontab_day(token: str) -> int:
+    """0 to 7 as written (0 and 7 are Sunday); names give 0 to 6."""
     token = token.strip().lower()
     if token[:3] in _DAY_NAMES and token.isalpha():
         return _DAY_NAMES.index(token[:3])
     if not token.isdigit() or not 0 <= int(token) <= 7:
         raise ValueError(f"invalid day of the week {token!r}")
-    return int(token) % 7
+    return int(token)
 
 
 def _days_of_week(field: str) -> str:
@@ -31,6 +33,9 @@ def _days_of_week(field: str) -> str:
 
     APScheduler 3 numbers days from Monday = 0 (``from_crontab`` warns about
     it): ``0 6 * * 1`` would run on Tuesdays. Names avoid any ambiguity.
+    Ranges follow cronie: bounds as written (``5-7`` is Friday to Sunday,
+    ``7-7`` Sunday), the first not after the last, and ``1/2`` means
+    ``1-7/2``.
     """
     days: set[int] = set()
     for part in field.split(","):
@@ -43,12 +48,12 @@ def _days_of_week(field: str) -> str:
         elif "-" in base:
             first_text, last_text = base.split("-", 1)
             first, last = _crontab_day(first_text), _crontab_day(last_text)
-            if last_text.strip() == "7":
-                last = 7
+            if first > last:
+                raise ValueError(f"invalid range {base!r}")
         else:
             first = last = _crontab_day(base)
             if step_text:
-                last = 6
+                last = 7
         days.update(day % 7 for day in range(first, last + 1, step))
     if len(days) == 7:
         return "*"
@@ -83,5 +88,7 @@ def validate_cron(expression: str) -> str:
     expression = " ".join(expression.split())
     if len(expression) > 100:
         raise ValueError("cron expression too long")
-    cron_trigger(expression, "UTC")
+    trigger = cron_trigger(expression, "UTC")
+    if trigger.get_next_fire_time(None, datetime.now(UTC)) is None:
+        raise ValueError("this cron expression never runs")
     return expression

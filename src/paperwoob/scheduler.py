@@ -13,14 +13,16 @@ non-interactive (WM-50): a site asking for a code moves the account to
 from __future__ import annotations
 
 import logging
+import secrets
 import threading
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from paperwoob import settings_store
@@ -42,6 +44,12 @@ SCHEDULE_SETTING: Final = "schedule.global"
 #: Daily maintenance, at night, spread by the same jitter as the accounts.
 MAINTENANCE_CRON: Final = "20 3 * * *"
 RECONCILE_SECONDS: Final = 60
+#: A run missed by more than this while paperwoob was stopped is caught up.
+CATCH_UP_GRACE: Final = timedelta(hours=1)
+_random: Final = secrets.SystemRandom()
+#: WM-25: module updates refused because the modules were in use.
+UPDATE_RETRIES: Final = 4
+UPDATE_RETRY_DELAY: Final = timedelta(minutes=30)
 BACKOFF_AFTER: Final = 3
 MAX_BACKOFF: Final = timedelta(days=7)
 #: Statuses that wait for a human: a scheduled run would only fail again, or
@@ -118,6 +126,7 @@ class Scheduler:
     def start(self) -> None:
         self._scheduler.start()
         self.reconcile()
+        self.catch_up()
         self._scheduler.add_job(
             self.tick, IntervalTrigger(seconds=RECONCILE_SECONDS), id="reconcile"
         )
@@ -128,6 +137,36 @@ class Scheduler:
                 id="maintenance",
             )
         logger.info("scheduler started (%d account job(s))", len(self._crons))
+
+    def catch_up(self, now: datetime | None = None) -> list[int]:
+        """Jobs live in memory: a run due while paperwoob was stopped (a NAS
+        off at that time) happens once now, after a random delay, instead of
+        waiting for the next date. Accounts never synchronised are left to
+        their first manual run (EF-33)."""
+        now = now or datetime.now(UTC)
+        late = []
+        with self._lock, Session(self.engine) as session:
+            for account_id, cron in self.desired(session).items():
+                account = session.get(Account, account_id)
+                if account is None or account.last_run_at is None:
+                    continue
+                due = cron_trigger(cron, self._timezone).get_next_fire_time(
+                    None, account.last_run_at
+                )
+                if due is None or due > now - CATCH_UP_GRACE:
+                    continue
+                delay = _random.uniform(60, max(60, self._jitter))
+                self._scheduler.add_job(
+                    self.fire,
+                    DateTrigger(now + timedelta(seconds=delay)),
+                    args=[account_id],
+                    id=f"catch-up-{account_id}",
+                    replace_existing=True,
+                )
+                late.append(account_id)
+        if late:
+            logger.info("%d scheduled run(s) missed while stopped, starting soon", len(late))
+        return late
 
     def shutdown(self) -> None:
         if self._scheduler.running:
@@ -177,8 +216,17 @@ class Scheduler:
     def _store_next_runs(self, session: Session) -> None:
         """EF-60: the dashboard reads the next run of each account from the database."""
         upcoming = self.next_runs()
-        for account in session.scalars(select(Account)):
-            account.next_run_at = upcoming.get(account.id)
+        for account_id, stored in session.execute(select(Account.id, Account.next_run_at)).all():
+            wanted = upcoming.get(account_id)
+            if stored == wanted:
+                continue
+            # Core update keeping updated_at: it dates the account's sync lock.
+            session.execute(
+                update(Account)
+                .where(Account.id == account_id)
+                .values(next_run_at=wanted, updated_at=Account.updated_at)
+                .execution_options(synchronize_session=False)
+            )
         session.commit()
 
     def _remove(self, account_id: int) -> None:
@@ -215,6 +263,34 @@ class Scheduler:
         from paperwoob.maintenance import run_maintenance  # noqa: PLC0415
 
         try:
-            run_maintenance(self.settings, self.engine, self.vault, self.runner)
+            report = run_maintenance(self.settings, self.engine, self.vault, self.runner)
         except Exception:
             logger.exception("daily maintenance failed")
+            return
+        if report.updates is not None and report.updates.busy:
+            self._retry_updates(1)
+
+    def _retry_updates(self, attempt: int) -> None:
+        """WM-25: modules in use refuse the swap; try again a little later."""
+        if attempt > UPDATE_RETRIES:
+            logger.warning("module updates still refused after %d attempts", UPDATE_RETRIES)
+            return
+        self._scheduler.add_job(
+            self.retry_updates,
+            DateTrigger(datetime.now(UTC) + UPDATE_RETRY_DELAY),
+            args=[attempt],
+            id="module-updates-retry",
+            replace_existing=True,
+        )
+
+    def retry_updates(self, attempt: int) -> None:
+        from paperwoob.maintenance import run_updates  # noqa: PLC0415
+
+        try:
+            with Session(self.engine) as session:
+                report = run_updates(session, self.settings, self.vault, self.runner)
+        except Exception:
+            logger.exception("module updates failed")
+            return
+        if report.busy:
+            self._retry_updates(attempt + 1)

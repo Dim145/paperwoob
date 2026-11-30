@@ -202,7 +202,7 @@ def save_notification_urls(ctx: CtxDep) -> Response:
     if notifications.urls_locked(ctx.settings):
         return ctx.redirect("/settings#notifications")
     try:
-        notifications.save_urls(ctx.db, ctx.vault, ctx.form.get("urls")[:20000], actor=ctx.actor)
+        notifications.save_urls(ctx.db, ctx.vault, ctx.form.get("urls"), actor=ctx.actor)
     except notifications.NotificationError as exc:
         ctx.db.rollback()
         return _render(ctx, notify_error=ctx.t.gettext(str(exc)), status_code=400)

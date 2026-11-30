@@ -11,6 +11,8 @@ from jinja2 import Environment, nodes
 SRC = Path(__file__).resolve().parents[1] / "src" / "paperwoob"
 TEMPLATES = SRC / "web" / "templates"
 _PY_FUNCS = {"gettext", "N_", "_"}
+#: Modules outside ``web/`` whose messages reach the interface.
+_PY_FILES = {"configure.py", "notifications.py", "interactions.py"}
 
 
 def _template_ids(env: Environment, path: Path) -> set[str]:
@@ -72,7 +74,7 @@ def message_ids() -> set[str]:
     for path in TEMPLATES.rglob("*.html"):
         ids |= _template_ids(env, path)
     for path in SRC.rglob("*.py"):
-        if "web" in path.parts or path.name in {"configure.py", "notifications.py"}:
+        if "web" in path.parts or path.name in _PY_FILES:
             ids |= _python_ids(path)
     return ids
 

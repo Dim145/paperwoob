@@ -268,3 +268,83 @@ def test_test_notification(engine: Engine, settings: Settings) -> None:
             raise RuntimeError("network down")
 
         assert not notifications.send_test(db, settings, vault, broken)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # Python and Apprise disagree on '#' and ';': both readings are checked.
+        "discord://1234567/abcdefghijk#x?template=/etc/hosts",
+        "discord://1234567/abcdefghijk?avatar=no;template=/etc/hosts",
+        "vapid://user@example.com/x?subfile=data/subs.json",
+        "mailtos://u:p@mail.example.org?pgppub=key.asc",
+    ],
+)
+def test_file_reading_addresses_are_refused_as_apprise_reads_them(url: str) -> None:
+    with pytest.raises(notifications.NotificationError, match="file or a template"):
+        notifications.validate_urls(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "gotifys://gotify.example.org/AbCdEf0123456789xyz?verify=no",
+        "ntfys://ntfy.example.org/topic?verify=False",
+        "jsons://hooks.example.org/?verify=0",
+    ],
+)
+def test_addresses_without_tls_verification_are_refused(url: str) -> None:
+    with pytest.raises(notifications.NotificationError, match="verify=no"):
+        notifications.validate_urls(url)
+
+
+def test_environment_addresses_follow_the_same_rules(base_env: dict[str, str]) -> None:
+    from paperwoob.config import ConfigError
+    from paperwoob.server import _check_notification_urls
+
+    good = load_settings({**base_env, "PAPERWOOB_APPRISE_URLS": NTFY})
+    _check_notification_urls(good)
+    bad = load_settings({**base_env, "PAPERWOOB_APPRISE_URLS": f"{GOTIFY}?verify=no"})
+    with pytest.raises(ConfigError, match="PAPERWOOB_APPRISE_URLS") as refused:
+        _check_notification_urls(bad)
+    assert "AbCdEf0123456789xyz" not in str(refused.value)
+
+
+def test_unknown_stored_events_are_ignored(engine: Engine) -> None:
+    with Session(engine) as db:
+        settings_store.set_value(
+            db, notifications.EVENTS_SETTING, '["login_required", "from_a_newer_version"]'
+        )
+        assert notifications.enabled_events(db) == {Event.LOGIN_REQUIRED}
+
+
+def test_failed_deliveries_are_tried_again(engine: Engine, settings: Settings) -> None:
+    vault = Vault(settings.secret_keys)
+    down = Sent(result=False)
+    notifier = Notifier(settings, engine, vault, sender=down)
+    with Session(engine) as db:
+        account = _account(db, settings, "Phone")
+        account_id = account.id
+        notifications.save_urls(db, vault, NTFY, actor="t")
+        db.commit()
+        notifier.check_now()
+        account.status = AccountStatus.LOGIN_REQUIRED
+        db.commit()
+    assert notifier.check_now() == [] and len(down.calls) == 1
+    assert notifier.check_now() == [] and len(down.calls) == 2  # same event again
+    notifier.sender = Sent()
+    assert [m.event for m in notifier.check_now()] == [Event.LOGIN_REQUIRED]
+    assert notifier.check_now() == []
+    # A service down for good: given up after a few attempts.
+    with Session(engine) as db:
+        stored = db.get(Account, account_id)
+        assert stored is not None
+        stored.status = AccountStatus.INVALID_CREDENTIALS
+        db.commit()
+    notifier.sender = down
+    for _ in range(notifications.MAX_ATTEMPTS):
+        notifier.check_now()
+    calls = len(down.calls)
+    notifier.check_now()
+    assert len(down.calls) == calls  # recorded: not sent again
+    notifier.shutdown()

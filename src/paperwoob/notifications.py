@@ -61,12 +61,21 @@ STATE_SETTING: Final = "notifications.state"
 LANGUAGE_SETTING: Final = "ui_language"
 DEFAULT_THRESHOLD: Final = 3
 RUN_SETTLE: Final = timedelta(seconds=10)
+#: Checks that try again to deliver the same events before giving up.
+MAX_ATTEMPTS: Final = 5
 MAX_URLS: Final = 10
 MAX_URL_LENGTH: Final = 2000
 #: Whole-call limit given to Apprise for each service.
 SERVICE_TIMEOUT: Final = 30
 #: Parameters that make a service read a file or a remote template.
-_REFUSED_PARAMETERS: Final = frozenset({"template", "keyfile", "pgpkey", "attach", "attachment"})
+#: Verified in Apprise 2.3: ``template`` (Discord, Slack, Telegram...),
+#: ``keyfile`` (FCM, Web Push), ``subfile`` (Web Push, also rewritten),
+#: ``pgppub``/``pgpprv`` (e-mail), ``attach`` (ntfy).
+_REFUSED_PARAMETERS: Final = frozenset(
+    {"template", "keyfile", "subfile", "pgppub", "pgpprv", "pgpkey", "attach", "attachment"}
+)
+#: Remote paths, not local files.
+_PATH_PARAMETERS: Final = frozenset({"path"})
 #: Shorter path segments are names (topics, channels), not tokens: masking
 #: them would hide ordinary words in every log line.
 _MIN_MASKED_SEGMENT: Final = 12
@@ -157,6 +166,9 @@ def _register(urls: Iterable[str]) -> None:
         except ValueError:
             continue
         values = [unquote(s) for s in parts.path.split("/")]
+        host = parts.netloc.rsplit("@", 1)[-1]
+        if "." not in host:
+            values.append(unquote(host))  # a token in the host part (tgram://, slack://)
         values += [value for _, value in parse_qsl(parts.query)]
         registry.register(*(v for v in values if len(v) >= _MIN_MASKED_SEGMENT))
 
@@ -177,17 +189,53 @@ def stored_url_count(session: Session, vault: Vault) -> int:
     return len(stored.split()) if stored else 0
 
 
-def _reads_local_files(url: str) -> bool:
+def _parameters(url: str) -> list[tuple[str, str]]:
+    """The URL's parameters as Python and as Apprise read them: both parsers
+    disagree on ``#`` and ``;``, so both readings are checked."""
+    from apprise.utils.parse import parse_url  # noqa: PLC0415
+
     try:
-        query = urlsplit(url).query
+        pairs = parse_qsl(urlsplit(url).query, keep_blank_values=True)
     except ValueError:
+        pairs = []
+    parsed = parse_url(url, verify_host=False) or {}  # type: ignore[no-untyped-call]
+    for section in ("qsd", "qsd+", "qsd-", "qsd:"):
+        pairs.extend((str(k), str(v)) for k, v in (parsed.get(section) or {}).items())
+    return pairs
+
+
+def _looks_local(value: str) -> bool:
+    text = unquote(value).strip().lower()
+    if text.startswith(("/", "~", "\\", ".", "file:")):
         return True
-    for key, value in parse_qsl(query, keep_blank_values=True):
+    return "://" not in text and ("/" in text or "\\" in text)
+
+
+def _reads_local_files(url: str) -> bool:
+    for key, value in _parameters(url):
         name = key.strip().lstrip("+-:").lower()
-        text = unquote(value).strip().lower()
-        if name in _REFUSED_PARAMETERS or text.startswith(("/", "~", "\\", "file:")):
+        if name in _REFUSED_PARAMETERS:
+            return True
+        if name not in _PATH_PARAMETERS and _looks_local(value):
             return True
     return False
+
+
+def _unsafe_plugin(plugin: Any) -> str | None:
+    """What the instantiated service would do that paperwoob refuses."""
+    from apprise import AppriseAttachment  # noqa: PLC0415
+
+    if not getattr(plugin, "verify_certificate", True):
+        # ES-52: never without TLS verification (``verify=no``).
+        return N_(
+            "Addresses that turn off the verification of certificates (verify=no) are refused."
+        )
+    for value in vars(plugin).values():
+        if isinstance(value, AppriseAttachment) and len(value):
+            return N_(
+                "Addresses that read a file or a template (template=, keyfile=...) are refused."
+            )
+    return None
 
 
 def _asset() -> Any:
@@ -203,12 +251,24 @@ def _asset() -> Any:
 
 def validate_urls(text: str) -> list[str]:
     """One URL per line (or separated by spaces); raises NotificationError."""
+    urls = text.split()
+    if len(urls) > MAX_URLS or len(text) > MAX_URLS * (MAX_URL_LENGTH + 2):
+        raise NotificationError(N_("Ten notification addresses at most."))
+    _register(urls)
+    # The refusal is ours to explain; Apprise's own messages would name the
+    # address (possibly before logging is configured, at start-up).
+    apprise_logger = logging.getLogger("apprise")
+    quiet, apprise_logger.disabled = apprise_logger.disabled, True
+    try:
+        _check_each(urls)
+    finally:
+        apprise_logger.disabled = quiet
+    return urls
+
+
+def _check_each(urls: list[str]) -> None:
     import apprise  # noqa: PLC0415
 
-    urls = text.split()
-    if len(urls) > MAX_URLS:
-        raise NotificationError(N_("Ten notification addresses at most."))
-    checker = apprise.Apprise(asset=_asset())
     for url in urls:
         if len(url) > MAX_URL_LENGTH or "://" not in url:
             raise NotificationError(N_("Apprise does not recognise one of these addresses."))
@@ -216,9 +276,13 @@ def validate_urls(text: str) -> list[str]:
             raise NotificationError(
                 N_("Addresses that read a file or a template (template=, keyfile=...) are refused.")
             )
-        if not checker.add(url):
+        checker = apprise.Apprise(asset=_asset())
+        if not checker.add(url) or not len(checker):
             raise NotificationError(N_("Apprise does not recognise one of these addresses."))
-    return urls
+        for plugin in checker:
+            problem = _unsafe_plugin(plugin)
+            if problem is not None:
+                raise NotificationError(problem)
 
 
 def save_urls(session: Session, vault: Vault, text: str, *, actor: str) -> int:
@@ -240,9 +304,15 @@ def enabled_events(session: Session) -> set[Event]:
     if stored is None:
         return set(DEFAULT_EVENTS)
     try:
-        return {Event(value) for value in json.loads(stored)}
-    except (ValueError, TypeError):
+        values = json.loads(stored)
+    except ValueError:
         return set(DEFAULT_EVENTS)
+    if not isinstance(values, list):
+        return set(DEFAULT_EVENTS)
+    # Unknown names (an older or newer version) are ignored, not a reason to
+    # turn back on the events the administrator turned off.
+    known = {event.value for event in Event}
+    return {Event(v) for v in values if isinstance(v, str) and v in known}
 
 
 def failure_threshold(session: Session) -> int:
@@ -414,6 +484,15 @@ def detect(session: Session, settings: Settings, now: datetime | None = None) ->
 
     The first call only records the current state.
     """
+    messages, state = scan(session, settings, now)
+    settings_store.set_internal(session, STATE_SETTING, state)
+    return messages
+
+
+def scan(
+    session: Session, settings: Settings, now: datetime | None = None
+) -> tuple[list[Message], str]:
+    """New events and the state to record once they are delivered (read only)."""
     # Runs are counted once they finished a few seconds ago: one finishing
     # right now may not be committed yet.
     now = (now or datetime.now(UTC)) - RUN_SETTLE
@@ -426,19 +505,15 @@ def detect(session: Session, settings: Settings, now: datetime | None = None) ->
     alerts, alert_state = _alert_events(session, t, state.get("alerts") or {})
     updates, update_state = _update_events(session, settings, t, state.get("updates") or [])
     imports = _import_events(session, t, _since(state, now), now)
-    settings_store.set_internal(
-        session,
-        STATE_SETTING,
-        json.dumps(
-            {
-                "accounts": account_state,
-                "alerts": alert_state,
-                "updates": update_state,
-                "since": now.isoformat(),
-            }
-        ),
+    recorded = json.dumps(
+        {
+            "accounts": account_state,
+            "alerts": alert_state,
+            "updates": update_state,
+            "since": now.isoformat(),
+        }
     )
-    return [] if loaded is None else accounts + alerts + updates + imports
+    return ([] if loaded is None else accounts + alerts + updates + imports), recorded
 
 
 # --------------------------------------------------------------------------- delivery
@@ -493,6 +568,7 @@ class Notifier:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="notify")
         self._lock = threading.Lock()
         self._queued = False
+        self._failures = 0
 
     def check(self) -> None:
         """Look for new events soon (coalesced: one check waits at most)."""
@@ -512,23 +588,34 @@ class Notifier:
             logger.exception("notification check failed")
 
     def check_now(self) -> list[Message]:
-        """Detect, then send the enabled events; returns what was sent."""
+        """Detect, then send the enabled events; returns what was sent.
+
+        The new state is recorded once the notification is delivered: a
+        failed delivery is tried again at the next check, a few times."""
         with Session(self.engine) as session:
-            messages = detect(session, self.settings)
-            session.commit()
+            messages, state = scan(session, self.settings)
             wanted = enabled_events(session)
             messages = [m for m in messages if m.event in wanted]
-            if not messages:
-                return []
-            urls = configured_urls(session, self.settings, self.vault)
+            urls = configured_urls(session, self.settings, self.vault) if messages else []
             t = _translator(session, self.settings)
-        if not urls:
-            return []
-        title, body = compose(messages, self.settings.base_url, t)
-        warning = any(m.event is not Event.IMPORT_SUMMARY for m in messages)
-        if not self.sender(urls, title, body, warning):  # Apprise logs the reason
-            logger.warning("%d notification(s) not delivered", len(messages))
-        return messages
+            session.rollback()  # no write transaction held while sending
+        delivered = True
+        if messages and urls:
+            title, body = compose(messages, self.settings.base_url, t)
+            warning = any(m.event is not Event.IMPORT_SUMMARY for m in messages)
+            delivered = self.sender(urls, title, body, warning)  # Apprise logs the reason
+        if not delivered:
+            self._failures += 1
+            logger.warning(
+                "%d notification(s) not delivered (attempt %d)", len(messages), self._failures
+            )
+            if self._failures < MAX_ATTEMPTS:
+                return []
+        self._failures = 0
+        with Session(self.engine) as session:
+            settings_store.set_internal(session, STATE_SETTING, state)
+            session.commit()
+        return messages if urls and delivered else []
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)

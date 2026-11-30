@@ -51,7 +51,20 @@ uses [Semantic Versioning](https://semver.org/).
   SHA-256, identified by their `pwb_…` prefix; refused tokens are blocked
   progressively per address, and each token has a budget per minute
   (ES-23); use is audited (ES-30). Migration 0007: `runs.parent_id`.
-- Runs left queued or running by a previous process are closed at start-up.
+- Runs left queued or running by a previous process are closed at start-up
+  (every run of the previous server, migration 0008), and the account
+  statuses they held are restored; at shutdown, runs waiting for an answer
+  are cancelled and runs stop following Paperless tasks.
+- A scheduled run missed while paperwoob was stopped happens once at
+  start-up; module updates refused because modules were in use are tried
+  again every 30 minutes.
+- Notification addresses that turn off TLS verification are refused, the
+  environment variable included; the file-reading check follows Apprise's
+  own parsing; failed deliveries are tried again.
+- API requests without a token or coming from a web page are not counted
+  against the client address.
+- Log lines keep their logger name unmasked (`paperwoob.auth.*` lost the
+  first word of their message).
 - New runtime dependency: Apprise (spec 3.2), with markdown, PyYAML,
   requests-oauthlib and oauthlib (about 16 MB, mostly Apprise's service
   plugins).

@@ -1,7 +1,7 @@
 {# Content of the login window; polled (HTMX) while the run connects. #}
 {% import "macros.html" as m with context %}
 <div class="modal-body" id="login-panel"
-  {%- if login.state == "running" %} hx-get="/accounts/{{ account.id }}/login/panel" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {%- if login.state == "running" %} hx-get="/accounts/{{ account.id }}/login/panel?run={{ login.run }}&amp;key={{ login.key }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   <p class="t-small-strong t-muted">{{ _("Login to {account}", account=account.name) }}</p>
   {% if login.state == "question" %}
   {% set question = login.pending %}
@@ -15,15 +15,16 @@
   {% endif %}
   <form class="form" method="post" action="/accounts/{{ account.id }}/login/{{ question.id }}">
     {{ m.csrf() }}
-    {% for field in login.fields %}
+    <input type="hidden" name="run" value="{{ login.run }}">
+    {% for index, field in login.fields %}
     <div class="field">
-      <label for="answer-{{ loop.index0 }}">{{ field.label or field.key }}</label>
+      <label for="answer-{{ index }}">{{ field.label or field.key }}</label>
       {% if field.choices %}
-      <select id="answer-{{ loop.index0 }}" name="answer-{{ loop.index0 }}"{% if field.required %} required{% endif %}>
+      <select id="answer-{{ index }}" name="answer-{{ index }}"{% if field.required %} required{% endif %}>
         {% for choice in field.choices %}<option value="{{ choice.value }}">{{ choice.label or choice.value }}</option>{% endfor %}
       </select>
       {% else %}
-      <input class="code-input" id="answer-{{ loop.index0 }}" name="answer-{{ loop.index0 }}" type="{{ 'password' if field.masked else 'text' }}" maxlength="4000" required autocomplete="{{ 'one-time-code' if login.fields|length == 1 else 'off' }}" spellcheck="false" autocapitalize="none"{% if loop.first %} autofocus{% endif %}>
+      <input class="code-input" id="answer-{{ index }}" name="answer-{{ index }}" type="{{ 'password' if field.masked else 'text' }}" maxlength="4000" required autocomplete="{{ 'one-time-code' if login.fields|length == 1 else 'off' }}" spellcheck="false" autocapitalize="none"{% if loop.first %} autofocus{% endif %}>
       {% endif %}
     </div>
     {% endfor %}
@@ -36,18 +37,18 @@
   {% elif login.state == "running" %}
   <h2 class="t-section" id="login-title">{{ _("Connecting to the website…") }}</h2>
   <p role="status">{{ _("Its questions appear here. You can close this window: the synchronisation goes on in the background.") }}</p>
-  <div class="actions actions-end"><a class="btn btn-secondary" href="/accounts/{{ account.id }}">{{ _("Close") }}</a></div>
+  <div class="actions actions-end"><a class="btn btn-secondary" id="login-close" href="/accounts/{{ account.id }}">{{ _("Close") }}</a></div>
   {% else %}
-  {% if account.status.value == "ok" %}
+  {% if login.succeeded %}
   <h2 class="t-section" id="login-title">{{ _("Connected") }}</h2>
   <div class="alert alert-success" role="status"><p>{{ _("The website accepted the login and the synchronisation is done. The next scheduled collections reuse this session as long as the website accepts it.") }}</p></div>
   {% else %}
   <h2 class="t-section" id="login-title">{{ _("Not connected") }}</h2>
-  <div class="alert alert-error" role="alert"><p>{{ account.status_message or _("The login did not succeed.") }}</p></div>
+  <div class="alert alert-error" role="alert"><p>{{ _(account.status_message) if account.status_message else _("The login did not succeed.") }}</p></div>
   {% endif %}
   <div class="actions actions-end">
     <a class="btn btn-secondary" href="/accounts/{{ account.id }}">{{ _("Close") }}</a>
-    {% if account.status.value != "ok" and not login.needs_secrets %}
+    {% if not login.succeeded and not login.needs_secrets %}
     <form class="inline-form" method="post" action="/accounts/{{ account.id }}/login">{{ m.csrf() }}<button class="btn" type="submit">{{ _("Try again") }}</button></form>
     {% endif %}
   </div>

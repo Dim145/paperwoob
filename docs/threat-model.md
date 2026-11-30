@@ -28,6 +28,8 @@ not try to protect against.
 | Theft of a `/data` backup | Everything sensitive is encrypted with a key that never lives in `/data` (ES-01, ES-02); no document is ever written to `/data` (ES-41) |
 | Spoofed identity header in proxy authentication mode | Header only accepted from `PAPERWOOB_TRUSTED_PROXIES`, otherwise rejected and audited (ES-21) |
 | Attacks on the administrator's browser: CSRF, XSS (including through labels returned by websites), DNS rebinding | CSRF tokens plus `Origin`/`Referer` checks (ES-25), strict CSP without inline code (ES-26), autoescaping everywhere and no `safe` filter on external data (ES-28), `Host` validation (ES-27), restricted title formatter (ES-29) |
+| Stolen or guessed API token | Tokens of 256 random bits stored as hashes, scope `sync` only (start synchronisations, read run states without personal data), revocable, re-authentication to create or revoke them; refused tokens blocked progressively per address, requests from web pages refused, a budget per token and per minute; creations, revocations, refusals and synchronisations audited (ES-04, ES-23, ES-30) |
+| Notification addresses abused to send data away | Notifications carry no personal data (ES-42); addresses stored encrypted, changed only after a re-authentication; Apprise addresses that read a local file or a template, or turn off certificate verification, are refused (the environment variable included), no Apprise plugin directory is ever loaded |
 
 ## Out of scope
 

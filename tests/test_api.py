@@ -105,7 +105,9 @@ def test_tokens_on_the_security_page(ui: Browser, web_engine: Engine) -> None:
 # ---------------------------------------------------------- authentication
 
 
-def test_api_refuses_missing_or_wrong_tokens(api: TestClient, ui: Browser, token: str) -> None:
+def test_api_refuses_missing_or_wrong_tokens(
+    api: TestClient, ui: Browser, web_engine: Engine, token: str
+) -> None:
     for headers in (
         {},
         {"Authorization": "Basic abc"},
@@ -118,8 +120,18 @@ def test_api_refuses_missing_or_wrong_tokens(api: TestClient, ui: Browser, token
         assert response.headers["www-authenticate"] == "Bearer"
     # A browser session is not an API credential (and needs no CSRF token here).
     assert ui.client.post("/api/v1/sync").status_code == 401
+    # Requests without a token are not guesses: they never lock anyone out.
+    for _ in range(10):
+        api.post("/api/v1/sync")
+    assert api.post("/api/v1/sync", headers=_auth(token)).status_code != 429
+    # A web page making the browser call the API is refused outright.
+    cross = api.post("/api/v1/sync", headers={**_auth(token), "Sec-Fetch-Site": "cross-site"})
+    assert cross.status_code == 403
+    with Session(web_engine) as db:
+        refused = db.scalars(select(AuditLog).where(AuditLog.event == "api.auth_failed")).all()
+        assert len(refused) == 2  # the two presented tokens only
     # ES-23: repeated refusals from one address are blocked progressively.
-    for _ in range(3):
+    for _ in range(5):
         api.post("/api/v1/sync", headers=_auth("nope"))
     blocked = api.post("/api/v1/sync", headers=_auth(token))
     assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) >= 1
@@ -238,35 +250,70 @@ def test_runs_left_by_a_previous_process_are_closed(
     web_engine: Engine, web_settings: Settings
 ) -> None:
     account_id = _account(web_engine, web_settings, "Left", "left1")
+    locked_id = _account(web_engine, web_settings, "Locked", "left2")
     long_ago = datetime.now(UTC) - timedelta(days=1)
     with Session(web_engine) as db:
         account = db.get(Account, account_id)
-        assert account is not None
+        locked = db.get(Account, locked_id)
+        assert account is not None and locked is not None
+        locked.status = AccountStatus.SYNCING
         parent = batch.global_run(db, RunTrigger.API)
         queued = batch.queue_run(db, account, RunTrigger.API, parent)
-        stale = Run(
-            account_id=account_id,
-            trigger=RunTrigger.SCHEDULE,
-            mode=RunMode.NORMAL,
-            status=RunStatus.RUNNING,
-            started_at=long_ago,
+
+        def run(account_id: int, started: datetime, **extra: object) -> Run:
+            row = Run(
+                account_id=account_id,
+                trigger=RunTrigger.MANUAL,
+                mode=RunMode.NORMAL,
+                status=RunStatus.RUNNING,
+                started_at=started,
+                **extra,
+            )
+            db.add(row)
+            return row
+
+        stale = run(account_id, long_ago)
+        recent = run(account_id, datetime.now(UTC))  # maybe a command-line run
+        server = run(
+            locked_id,
+            datetime.now(UTC),
+            by_server=True,
+            previous_status=AccountStatus.LOGIN_REQUIRED.value,
         )
-        recent = Run(
-            account_id=account_id,
-            trigger=RunTrigger.MANUAL,
-            mode=RunMode.NORMAL,
-            status=RunStatus.RUNNING,
-            started_at=datetime.now(UTC),
-        )
-        db.add_all([stale, recent])
+        server.status = RunStatus.WAITING_INTERACTION
         db.commit()
-        ids = parent.id, queued.id, stale.id, recent.id
-    assert batch.abandon_unfinished(web_engine, datetime.now(UTC) - timedelta(hours=1)) == 2
+        ids = parent.id, queued.id, stale.id, recent.id, server.id
+    assert batch.abandon_unfinished(web_engine, datetime.now(UTC) - timedelta(hours=1)) == 3
     with Session(web_engine) as db:
         statuses = [db.get(Run, i).status for i in ids]  # type: ignore[union-attr]
         assert statuses == [
             RunStatus.FAILED,  # its only child never started
             RunStatus.CANCELLED,
             RunStatus.FAILED,
-            RunStatus.RUNNING,  # may be a command-line run of another process
+            RunStatus.RUNNING,
+            RunStatus.FAILED,  # the previous server's, however recent
         ]
+        locked = db.get(Account, locked_id)
+        assert locked is not None and locked.status is AccountStatus.LOGIN_REQUIRED
+
+
+def test_a_deleted_account_does_not_keep_its_global_run_open(
+    web_engine: Engine, web_settings: Settings
+) -> None:
+    ids = [_account(web_engine, web_settings, f"D{i}", f"del{i}") for i in range(2)]
+    with Session(web_engine) as db:
+        parent = batch.global_run(db, RunTrigger.API)
+        first, second = (
+            batch.queue_run(db, db.get(Account, i), RunTrigger.API, parent)  # type: ignore[arg-type]
+            for i in ids
+        )
+        db.commit()
+        first.status = RunStatus.SUCCEEDED
+        db.commit()
+        parent_id, second_id = parent.id, second.id
+        db.delete(db.get(Account, ids[1]))  # its queued run goes with it
+        db.commit()
+    batch.after_run(web_engine, second_id)
+    with Session(web_engine) as db:
+        closed = db.get(Run, parent_id)
+        assert closed is not None and closed.status is RunStatus.SUCCEEDED

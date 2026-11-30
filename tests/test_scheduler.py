@@ -223,3 +223,98 @@ def test_runner_reports_each_finished_run(engine: Engine, settings: Settings) ->
         assert done.wait(5)
     finally:
         runner.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [("7-7", "sun"), ("1/2", "sun,mon,wed,fri"), ("6-7", "sun,sat")],
+)
+def test_day_ranges_follow_cronie(field: str, expected: str) -> None:
+    assert _days_of_week(field) == expected
+
+
+@pytest.mark.parametrize("expression", ["0 6 31 2 *", "0 6 * * sat-sun", "0 6 * * 5-2"])
+def test_expressions_that_never_run_are_refused(expression: str) -> None:
+    with pytest.raises(ValueError):
+        validate_cron(expression)
+
+
+def test_storing_next_runs_keeps_the_sync_lock_date(
+    engine: Engine, settings: Settings, scheduler: tuple[Scheduler, FakeRunner]
+) -> None:
+    sched, _ = scheduler
+    with Session(engine) as db:
+        account = AccountService(db, Vault(settings.secret_keys)).create(
+            "Locked", "paperwoob_fake", {"login": "l"}
+        )
+        db.commit()
+        account_id, before = account.id, account.updated_at
+    sched.start()
+    with Session(engine) as db:
+        stored = db.get(Account, account_id)
+        assert stored is not None and stored.next_run_at is not None
+        assert stored.updated_at == before
+
+
+def test_missed_runs_are_caught_up(
+    engine: Engine, settings: Settings, scheduler: tuple[Scheduler, FakeRunner]
+) -> None:
+    sched, _ = scheduler
+    now = datetime.now(UTC)
+    with Session(engine) as db:
+        service = AccountService(db, Vault(settings.secret_keys))
+        late = service.create("Late", "paperwoob_fake", {"login": "a"})
+        late.schedule = "0 6 * * *"
+        late.last_run_at = now - timedelta(days=3)
+        fresh = service.create("Fresh", "paperwoob_fake", {"login": "b"})
+        fresh.schedule = "0 6 * * *"
+        fresh.last_run_at = now - timedelta(minutes=5)
+        never = service.create("Never", "paperwoob_fake", {"login": "c"})
+        db.commit()
+        ids = late.id, fresh.id, never.id
+    sched._scheduler.start()
+    assert sched.catch_up(now) == [ids[0]]
+
+
+def test_busy_module_updates_are_tried_again(
+    engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from paperwoob import maintenance
+    from paperwoob.modules.management import UpdateReport
+
+    reports = [UpdateReport(busy=["ameli"]), UpdateReport()]
+    monkeypatch.setattr(maintenance, "run_updates", lambda *_a: reports.pop(0))
+    sched = Scheduler(
+        settings, engine, Vault(settings.secret_keys), FakeRunner(), maintenance=False
+    )  # type: ignore[arg-type]
+    sched._scheduler.start()
+    try:
+        sched._retry_updates(1)
+        assert sched._scheduler.get_job("module-updates-retry") is not None
+        sched.retry_updates(1)  # still busy: planned again
+        assert sched._scheduler.get_job("module-updates-retry") is not None
+        sched._scheduler.remove_job("module-updates-retry")
+        sched.retry_updates(2)  # done
+        assert sched._scheduler.get_job("module-updates-retry") is None
+        sched._retry_updates(5)
+        assert sched._scheduler.get_job("module-updates-retry") is None
+    finally:
+        sched.shutdown()
+
+
+def test_a_failing_maintenance_task_does_not_spoil_the_next(
+    engine: Engine, base_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from paperwoob import maintenance
+
+    off = load_settings({**base_env, "PAPERWOOB_WOOB_UPDATE_POLICY": "off"})
+
+    def broken(session: Session, *_a: Any, **_k: Any) -> Any:
+        session.execute(insert(AuditLog).values(actor="t", event="half-done"))
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(maintenance, "verify_installed", broken)
+    report = run_maintenance(off, engine, Vault(off.secret_keys), None)
+    assert report.failures == ["integrity"]
+    with Session(engine) as db:
+        assert db.scalar(select(AuditLog).where(AuditLog.event == "half-done")) is None

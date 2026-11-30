@@ -58,6 +58,10 @@ DbDep = Annotated[Session, Depends(_db)]
 
 def _authenticate(request: Request, db: Session, *, sync: bool) -> ApiToken | JSONResponse:
     svc = services(request)
+    if request.headers.get("sec-fetch-site", "none") not in ("none", "same-origin"):
+        # A web page making the browser call the API (no-cors requests need no
+        # preflight): never a legitimate client, and it must not lock them out.
+        return _json(403, error="forbidden")
     ip = client_ip(request) or "unknown"
     keys = (("api", ip),)
     wait = svc.limiter.retry_after(*keys)
@@ -65,11 +69,14 @@ def _authenticate(request: Request, db: Session, *, sync: bool) -> ApiToken | JS
         return _too_many(wait)
     scheme, _, value = request.headers.get("authorization", "").partition(" ")
     token = value.strip() if scheme.lower() == "bearer" else ""
-    row = api_tokens.verify(db, token[:200], ApiTokenScope.SYNC)
+    row = api_tokens.verify(db, token[:200], ApiTokenScope.SYNC) if token else None
     if row is None:
-        svc.limiter.failure(*keys)
-        audit.record(db, "api.auth_failed", actor=ACTOR, ip=ip)
-        db.commit()
+        if token:
+            # Only a presented token is a guess (ES-23, ES-30); requests
+            # without one cannot lock out the clients sharing the address.
+            svc.limiter.failure(*keys)
+            audit.record(db, "api.auth_failed", actor=ACTOR, ip=ip)
+            db.commit()
         return _json(401, {"WWW-Authenticate": "Bearer"}, error="unauthorized")
     budget = svc.api_sync_budget if sync else svc.api_read_budget
     wait = budget.hit(row.prefix)

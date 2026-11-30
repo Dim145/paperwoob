@@ -62,6 +62,8 @@ class SyncRunner:
         self._queued: set[str] = set()
         #: Diagnostic archives waiting for their single download (spec 4.7).
         self.diagnostics = DiagnosticStore()
+        #: Set at shutdown: runs stop following Paperless tasks.
+        self.stopping = threading.Event()
         #: Called after each run (the server checks for events to notify).
         self.after_run: Callable[[], None] | None = None
 
@@ -71,7 +73,7 @@ class SyncRunner:
         if target is None:
             raise NotConfigured("Paperless is not configured")
         client = stack.enter_context(PaperlessClient(target))
-        return PaperlessSink(client)
+        return PaperlessSink(client, stop=self.stopping)
 
     def is_queued(self, account_name: str) -> bool:
         with self._lock:
@@ -133,7 +135,7 @@ class SyncRunner:
         try:
             with ExitStack() as stack:
                 sink = DiagnosticSink() if diagnostic else self.sink_factory(stack)
-                engine = SyncEngine(self.settings, self.engine, self.vault, sink)
+                engine = SyncEngine(self.settings, self.engine, self.vault, sink, server=True)
                 report = engine.sync(
                     account_name,
                     trigger=trigger,
@@ -178,4 +180,5 @@ class SyncRunner:
         return False
 
     def shutdown(self) -> None:
+        self.stopping.set()
         self._pool.shutdown(wait=False, cancel_futures=True)

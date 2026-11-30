@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from paperwoob.db.models import PendingInteraction
 from paperwoob.enums import ErrorKind, InteractionKind
+from paperwoob.messages import N_
 from paperwoob.providers.base import ProviderError, Question
 from paperwoob.worker.client import InteractionHandler
 
@@ -32,8 +33,10 @@ logger = logging.getLogger(__name__)
 TIMEOUT: Final = timedelta(minutes=10)
 MAX_ANSWER_LENGTH: Final = 4000
 
-EXPIRED_MESSAGE: Final = "The website's question was not answered within 10 minutes."
-CANCELLED_MESSAGE: Final = "Login cancelled."
+# Stored as the account's status message, translated when shown.
+EXPIRED_MESSAGE: Final = N_("The website's question was not answered within 10 minutes.")
+CANCELLED_MESSAGE: Final = N_("Login cancelled.")
+REFUSED_MESSAGE: Final = N_("The website refused the answer to its question.")
 
 
 @dataclass
@@ -103,6 +106,15 @@ class InteractionBroker:
             logger.info("account %s: question expired", account_id)
             raise ProviderError(ErrorKind.INTERACTION_REQUIRED, EXPIRED_MESSAGE)
         return answers
+
+    def cancel_all(self) -> int:
+        """At shutdown: every waiting run ends now (login cancelled)."""
+        with self._lock:
+            waiters = [w for w in self._waiting.values() if not w.event.is_set()]
+            for waiter in waiters:
+                waiter.cancelled = True
+                waiter.event.set()
+        return len(waiters)
 
     # ------------------------------------------------------------------ interface side
 

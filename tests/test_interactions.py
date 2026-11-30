@@ -267,3 +267,50 @@ def test_captcha_is_explained(
     status, message = _status(db, account_id)
     assert status is AccountStatus.ACTION_NEEDED  # EF-54
     assert message is not None and "CAPTCHA" in message
+
+
+def test_shutdown_ends_the_waiting_runs(
+    db: Engine, unsigned_settings: Settings, fake_login: str
+) -> None:
+    account_id = _account_id(db, unsigned_settings, fake_login)
+    broker = InteractionBroker(db)
+    thread, result = _in_thread(lambda: broker.handler(account_id)(CODE))
+    _wait_pending(broker, db, account_id)
+    assert broker.cancel_all() == 1
+    thread.join(5)
+    assert isinstance(result[0], ProviderError) and str(result[0]) == CANCELLED_MESSAGE
+
+
+def test_shutdown_stops_following_paperless_tasks(
+    db: Engine, unsigned_settings: Settings, fake_login: str
+) -> None:
+    from types import SimpleNamespace
+
+    from paperwoob.db.models import Document
+    from paperwoob.enums import DocumentStatus
+    from paperwoob.sync.paperless_sink import PaperlessSink
+
+    class Waiting:
+        def task(self, _task_id: str) -> Any:
+            return SimpleNamespace(done=False, status=None, document_id=None)
+
+    account_id = _account_id(db, unsigned_settings, fake_login)
+    stop = threading.Event()
+    stop.set()
+    sink = PaperlessSink(Waiting(), stop=stop, poll_timeout=60)  # type: ignore[arg-type]
+    with Session(db) as session:
+        session.add(
+            Document(
+                account_id=account_id,
+                remote_id="r1",
+                label="Bill",
+                status=DocumentStatus.UPLOADED,
+                paperless_task_id="t1",
+            )
+        )
+        session.commit()
+        account = session.get(Account, account_id)
+        assert account is not None
+        started = time.monotonic()
+        assert sink.finish(session, account)["pending"] == 1
+        assert time.monotonic() - started < 5

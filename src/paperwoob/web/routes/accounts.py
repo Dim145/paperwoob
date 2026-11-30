@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import platform
 from datetime import UTC, datetime
-from typing import Annotated, Any, Final
+from typing import TYPE_CHECKING, Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
@@ -28,7 +28,7 @@ from paperwoob.classification import (
 )
 from paperwoob.db.models import Account, Document, Run, Subscription, TypeMapping
 from paperwoob.diagnostics import WOOB_TRACKER, render_bug_report
-from paperwoob.enums import AccountStatus, DocumentStatus, InitialImportMode, RunMode
+from paperwoob.enums import AccountStatus, DocumentStatus, InitialImportMode, RunMode, RunTrigger
 from paperwoob.logging_setup import registry
 from paperwoob.messages import N_
 from paperwoob.paperless.client import PaperlessError
@@ -36,6 +36,9 @@ from paperwoob.providers.base import ModuleInfo, RemoteDocument
 from paperwoob.web import account_form, paperless_ui, workers
 from paperwoob.web.context import Ctx, Draft, page_context, require_reauth, require_user
 from paperwoob.web.layout import ATTENTION
+
+if TYPE_CHECKING:
+    from paperwoob.sync.runner import SyncRunner
 
 router = APIRouter(prefix="/accounts")
 CtxDep = Annotated[Ctx, Depends(page_context)]
@@ -469,28 +472,45 @@ def _start(
     from paperwoob.web.layout import paperless_configured  # noqa: PLC0415
 
     base = f"/accounts/{account.id}?msg="
-    if not account.enabled or account.status is AccountStatus.DISABLED:
-        return ctx.redirect(base + "disabled")
-    if not paperless_configured(ctx):
-        return ctx.redirect(base + "no_paperless")
     alert = settings_store.get_alert(ctx.db, PAPERLESS_ALERT)
-    if alert and alert.get("kind") == "paperless_auth":
-        return ctx.redirect(base + "paperless_suspended")
     runner = ctx.services.runner
-    handler = ctx.services.interactions.handler(account.id) if login else None
-    if (
-        runner is None
-        or runner.submit(
-            account.name, dry_run=dry_run, asked_secrets=asked, interaction_handler=handler
-        )
-        is None
-    ):
-        return ctx.redirect(base + "already_running")
+    refusal = (
+        "disabled"
+        if not account.enabled or account.status is AccountStatus.DISABLED
+        else "no_paperless"
+        if not paperless_configured(ctx)
+        else "paperless_suspended"
+        if alert and alert.get("kind") == "paperless_auth"
+        else "already_running"
+        if runner is None or runner.is_queued(account.name)
+        else None
+    )
+    if refusal is not None or runner is None:
+        return ctx.redirect(base + (refusal or "already_running"))
     if login:
-        ctx.audit("account.login_started", target=account.name)
-        ctx.db.commit()
-        return ctx.redirect(f"/accounts/{account.id}/login")
+        return _start_login(ctx, account, runner, asked)
+    if runner.submit(account.name, dry_run=dry_run, asked_secrets=asked) is None:
+        return ctx.redirect(base + "already_running")
     return ctx.redirect(base + ("simulation_started" if dry_run else "sync_started"))
+
+
+def _start_login(ctx: Ctx, account: Account, runner: SyncRunner, asked: dict[str, str]) -> Response:
+    """EF-51: the login window follows the run created here (its own result)."""
+    from paperwoob.sync import batch  # noqa: PLC0415
+
+    run = batch.queue_run(ctx.db, account, RunTrigger.MANUAL)
+    ctx.audit("account.login_started", target=account.name)
+    ctx.db.commit()
+    started = runner.submit(
+        account.name,
+        asked_secrets=asked,
+        interaction_handler=ctx.services.interactions.handler(account.id),
+        run_id=run.id,
+    )
+    if started is None:
+        batch.cancel_queued(ctx.db, run.id, "already queued or running")
+        return ctx.redirect(f"/accounts/{account.id}?msg=already_running")
+    return ctx.redirect(f"/accounts/{account.id}/login?run={run.id}")
 
 
 @router.post("/sync-all")

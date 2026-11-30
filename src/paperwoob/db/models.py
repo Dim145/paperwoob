@@ -248,6 +248,11 @@ class Run(Base):
     trigger: Mapped[RunTrigger] = mapped_column(_enum(RunTrigger))
     mode: Mapped[RunMode] = mapped_column(_enum(RunMode), default=RunMode.NORMAL)
     status: Mapped[RunStatus] = mapped_column(_enum(RunStatus), default=RunStatus.QUEUED)
+    #: Run by the server (not the command line): a restart closes it.
+    by_server: Mapped[bool] = mapped_column(default=False, server_default=false())
+    #: Account status before the run took the account's lock, restored if
+    #: the run is closed by a restart.
+    previous_status: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]

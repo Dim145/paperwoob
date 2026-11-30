@@ -84,7 +84,7 @@ design tokens).
 | J2 | Paperless client, classification and custom fields, deduplication, task tracking, document statuses | **done** (2026-11-29) |
 | J3 | UI security base (install token, auth, TOTP, sessions, re-auth, CSRF, rate limiting, audit) + accounts, dashboard, history, logs, settings | **done** (2026-11-29) |
 | J4 | woob management (repositories and pinned keyring, catalogue, install/update/freeze/rollback, integrity, parameter evolution, diagnostics) | **done** (2026-11-30), reviewed |
-| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | in progress (steps 1–4 done 2026-11-30) |
+| J5 | Scheduler with jitter, interactive 2FA flow, Apprise notifications, token API | **done** (2026-11-30), reviewed |
 | J6 | Hardening pass (ZAP, threat model, checklist), EN/FR translations, docs and NAS guides, SBOM/provenance/signature, release | |
 
 ## Decisions taken (spec 14.2, by the maintainer on 2026-11-29)
@@ -342,7 +342,7 @@ J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
    `POST /api/v1/accounts/{id}/sync`, `GET /api/v1/runs/{id}`, rate
    limited, audited (EF-80..82, ES-04, ES-23, ES-30). `paperwoob.api_tokens`,
    `paperwoob.sync.batch`, `web/routes/api.py`.
-5. End-of-milestone review.
+5. **Done (2026-11-30).** End-of-milestone review (below).
 
 ## Decisions taken during J5 (delegated by the maintainer)
 
@@ -430,6 +430,51 @@ J4 (WM-23 automatic checks, WM-25 relaunch, WM-26 daily check).
   ago fail (a recent one may belong to a command-line run), and global runs
   end with their children.
 - A run waiting for an answer shows `waiting_interaction`.
+
+## J5 end-of-milestone review (2026-11-30)
+
+- Tools: ruff, mypy, bandit, semgrep, hadolint, gitleaks, trivy (no fixable
+  HIGH/CRITICAL), `check-image.sh`, `hardened-run.sh` (now also checks that
+  the scheduler starts and the API wants a token), Linux test run: clean.
+  The pass found the log formatter masking the first word of messages of
+  `paperwoob.auth.*` loggers (logger name read as a `key: value` pair):
+  only the message, exception and stack are masked now.
+- Manual review (independent agent): no critical or high finding; the 3
+  medium and 7 low findings were fixed with tests:
+  - runs closed at start-up: every queued or started run of the previous
+    server (`runs.by_server`, migration 0008), restoring the status the
+    account had before (`runs.previous_status`); command-line runs only
+    when older than twice the worker limit. At shutdown, runs waiting for an
+    answer are cancelled and runs stop following Paperless tasks, so the
+    process exits within Docker's grace period;
+  - notification addresses turning TLS verification off (`verify=no`) are
+    refused (ES-52), `PAPERWOOB_APPRISE_URLS` included, checked at start-up;
+  - the file-reading check reads parameters as Python and as Apprise parse
+    them (`#`, `;`), refuses `subfile`, `pgppub`, `pgpprv`, values that look
+    like local paths (except `path=`), and inspects the instantiated service
+    (attachments such as templates);
+  - storing next runs no longer touches `accounts.updated_at` (it dates the
+    sync lock); interactive runs refresh it after each answer;
+  - cron day ranges follow cronie (`7-7` is Sunday, `1/2` is `1-7/2`, a
+    range must not go backwards) and expressions that never run are refused;
+  - each maintenance task rolls back on failure;
+  - the login window follows its own run (created queued, `?run=`) and
+    reports a failed run even when the account status is unchanged;
+  - API requests without a token, or from a web page
+    (`Sec-Fetch-Site` cross-site or same-site, answered 403), are not counted
+    as guesses (no lock-out of clients sharing the address, no audit row);
+  - a global run whose child disappeared with its account still ends;
+  - Apprise bound `>=2.3,<3` (the version whose behaviour was verified).
+  Also from the review's notes: messages stored for interactive logins are
+  translated when shown; the login window is not redrawn while nothing
+  changes (204, focus kept); a failed notification delivery is tried again
+  at the next checks (5 attempts) and no write transaction is held while
+  sending; unknown stored event names are ignored; module updates refused
+  because modules were busy are tried again every 30 minutes (4 times,
+  WM-25); a scheduled run missed while paperwoob was stopped is caught up
+  once at start-up (accounts never synchronised excepted); tokens in the
+  host part of notification URLs are masked; the address field is no longer
+  truncated silently.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 

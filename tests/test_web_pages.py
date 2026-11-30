@@ -29,7 +29,7 @@ from paperwoob.db.models import (
     Run,
     WebSession,
 )
-from paperwoob.enums import AccountStatus, DocumentStatus, ModuleStatus
+from paperwoob.enums import AccountStatus, DocumentStatus, ModuleStatus, RunStatus
 from paperwoob.module_paths import installed_modules_dir
 from paperwoob.modules.integrity import integrity_manifest
 from paperwoob.paperless.client import PaperlessClient
@@ -126,13 +126,15 @@ def ui(
     paperless: FakePaperless,
     installed: Path,
     totp_clock: TotpClock,
-) -> Browser:
+) -> Iterator[Browser]:
     browser = Browser(create_app(web_settings, web_engine, runner=runner))
     browser.totp_code = totp_clock.code
     browser.password = strong_password()  # type: ignore[attr-defined]
     browser.setup_admin("admin", browser.password)  # type: ignore[attr-defined]
     browser.get("/setup/done")
-    return browser
+    yield browser
+    # A failed test must not leave a run waiting ten minutes for an answer.
+    browser.services.interactions.cancel_all()
 
 
 def _account(engine: Engine, settings: Settings, name: str, login: str) -> int:
@@ -728,10 +730,10 @@ def test_notification_settings(
 # ---------------------------------------------------------- interactive login (EF-51, EF-52)
 
 
-def _login_panel(ui: Browser, account_id: int, wanted: str) -> str:
+def _login_panel(ui: Browser, account_id: int, wanted: str, run_id: int = 0) -> str:
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
-        panel = ui.get(f"/accounts/{account_id}/login/panel").text
+        panel = ui.get(f"/accounts/{account_id}/login/panel?run={run_id}").text
         if wanted in panel:
             return panel
         time.sleep(0.1)
@@ -761,20 +763,25 @@ def test_interactive_login_with_a_code(
     page = ui.get(f"/accounts/{account_id}").text
     assert f'action="/accounts/{account_id}/login"' in page and "Synchronise now" not in page
     started = ui.post(f"/accounts/{account_id}/login")
-    assert started.headers["location"] == f"/accounts/{account_id}/login"
-    window = ui.get(started.headers["location"]).text
+    location = started.headers["location"]
+    assert re.fullmatch(rf"/accounts/{account_id}/login\?run=\d+", location)
+    run_id = int(location.rsplit("=", 1)[1])
+    window = ui.get(location).text
     assert 'role="dialog"' in window and '<div class="shell" inert>' in window
 
-    panel = _login_panel(ui, account_id, "Message from the website")
+    panel = _login_panel(ui, account_id, "Message from the website", run_id)
     assert "Code received by SMS" in panel and "The question expires at" in panel
     interaction = re.search(rf'action="/accounts/{account_id}/login/(\d+)"', panel)
     assert interaction is not None
-    ui.get(f"/accounts/{account_id}/login")
+    ui.get(location)
     code = expected_otp(fake_login)
-    sent = ui.post(f"/accounts/{account_id}/login/{interaction[1]}", {"answer-0": code})
-    assert sent.headers["location"] == f"/accounts/{account_id}/login"
+    sent = ui.post(
+        f"/accounts/{account_id}/login/{interaction[1]}",
+        {"answer-0": code, "run": str(run_id)},
+    )
+    assert sent.headers["location"] == location
     assert runner.wait_idle(60)
-    done = ui.get(f"/accounts/{account_id}/login/panel").text
+    done = ui.get(f"/accounts/{account_id}/login/panel?run={run_id}").text
     assert "Connected" in done and "hx-trigger" not in done
     with Session(web_engine) as db:
         account = db.get(Account, account_id)
@@ -804,16 +811,51 @@ def test_interactive_login_cancelled(
         account_id = account.id
     page = ui.get(f"/accounts/{account_id}").text
     assert "Interactive login" in page
-    ui.post(f"/accounts/{account_id}/login")
-    panel = _login_panel(ui, account_id, "I have validated")
+    run_id = int(ui.post(f"/accounts/{account_id}/login").headers["location"].rsplit("=", 1)[1])
+    # While the run connects, polling swaps nothing (focus kept).
+    waiting = ui.get(f"/accounts/{account_id}/login/panel?run={run_id}&key=running-0")
+    assert waiting.status_code in (200, 204)
+    panel = _login_panel(ui, account_id, "I have validated", run_id)
     assert "mobile application" in panel
     interaction = re.search(rf'action="/accounts/{account_id}/login/(\d+)"', panel)
     assert interaction is not None
     ui.get(f"/accounts/{account_id}/login")
-    ui.post(f"/accounts/{account_id}/login/{interaction[1]}/cancel")
+    ui.post(f"/accounts/{account_id}/login/{interaction[1]}/cancel", {"run": str(run_id)})
     assert runner.wait_idle(60)
-    done = ui.get(f"/accounts/{account_id}/login/panel").text
+    done = ui.get(f"/accounts/{account_id}/login/panel?run={run_id}").text
     assert "Not connected" in done and "Login cancelled." in done and "Try again" in done
     with Session(web_engine) as db:
         account = db.get(Account, account_id)
         assert account is not None and account.status is AccountStatus.LOGIN_REQUIRED
+
+
+def test_login_window_shows_its_own_run(
+    ui: Browser,
+    web_engine: Engine,
+    web_settings: Settings,
+    runner: SyncRunner,
+    paperless: FakePaperless,
+    fake_login: str,
+) -> None:
+    """A temporary failure keeps the account's status (OK): the window must
+    still say the login did not succeed."""
+    with Session(web_engine) as db:
+        account = AccountService(db, Vault(web_settings.secret_keys)).create(
+            "Down",
+            "paperwoob_fake",
+            {"login": fake_login, "password": "pw-" + fake_login, "scenario": "unavailable"},
+        )
+        account.status = AccountStatus.OK
+        db.commit()
+        account_id = account.id
+    ui.get(f"/accounts/{account_id}")
+    location = ui.post(f"/accounts/{account_id}/login").headers["location"]
+    assert runner.wait_idle(60)
+    run_id = location.rsplit("=", 1)[1]
+    done = ui.get(f"/accounts/{account_id}/login/panel?run={run_id}&key=running-0")
+    assert done.status_code == 200
+    assert "Not connected" in done.text and "Connected</h2>" not in done.text
+    with Session(web_engine) as db:
+        account = db.get(Account, account_id)
+        assert account is not None and account.status is AccountStatus.OK
+        assert db.get(Run, int(run_id)).status is RunStatus.FAILED  # type: ignore[union-attr]
