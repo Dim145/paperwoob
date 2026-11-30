@@ -136,6 +136,8 @@ pass "graceful stop on SIGTERM (${elapsed}s, exit 0)"
 # --- J1: command-line synchronisation of the fake module, in the hardened
 # container (read-only, no capability, non-root), with workers confined.
 cp -R "$root/tests/woob_modules" "$work/modules"
+# Read-only for the container user (the umask above made the copy private).
+chmod -R a+rX "$work/modules"
 run_cli() {
   docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --user 65532:65532 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
