@@ -36,19 +36,14 @@ from typing import Any, Final
 from urllib.parse import quote, quote_plus, urlsplit, urlunsplit
 
 from paperwoob import __version__
-from paperwoob.logging_setup import MASK, redact
+from paperwoob.logging_setup import MASK, SENSITIVE_PARAMETER_NAME, redact
 
 #: Largest archive kept in memory.
 MAX_ARCHIVE_BYTES: Final = 48 * 1024 * 1024
 _MAX_HAR_BYTES: Final = 24 * 1024 * 1024
 _MAX_LOG_LINES: Final = 10_000
 
-_SENSITIVE_NAME: Final = re.compile(
-    r"(?i)(pass|pwd|secret|token|auth|session|sess_?id|cookie|otp|pin|cvv|csrf|xsrf|"
-    r"code|key|signature|credential|nonce|assertion|ticket)"
-)
-#: ``name=value`` after ``?``, ``&`` or ``;`` (query strings, cookies, form bodies).
-_QUERY_PAIR: Final = re.compile(r"(?<=[?&;])([^=&;#\s\"'<>]{1,128})=([^&;#\s\"'<>]*)")
+_SENSITIVE_NAME: Final = SENSITIVE_PARAMETER_NAME
 _SENSITIVE_HEADERS: Final = frozenset(
     {"cookie", "set-cookie", "authorization", "proxy-authorization", "x-api-key"}
 )
@@ -100,18 +95,13 @@ def secret_variants(values: Iterable[str]) -> list[str]:
     return sorted(variants, key=len, reverse=True)
 
 
-def _mask_query_pair(match: re.Match[str]) -> str:
-    name = match.group(1)
-    return f"{name}={MASK}" if _SENSITIVE_NAME.search(name) else match.group(0)
-
-
 def clean_text(text: str, secrets: list[str]) -> str:
-    """Known secrets (all their encodings, see :func:`secret_variants`), query
-    parameters with a sensitive name anywhere in the text (addresses in
-    headers, pages or log lines), then the generic log masking."""
+    """Known secrets (all their encodings, see :func:`secret_variants`), then
+    the generic log masking, which includes address parameters with a
+    sensitive name anywhere in the text (headers, pages or log lines)."""
     for secret in secrets:
         text = text.replace(secret, MASK)
-    return redact(_QUERY_PAIR.sub(_mask_query_pair, text))
+    return redact(text)
 
 
 _clean = clean_text
@@ -382,7 +372,9 @@ class DiagnosticStore:
 #: woob's issue tracker (``Bug Tracker`` URL of the woob 3.7 package metadata).
 WOOB_TRACKER: Final = "https://gitlab.com/woob/woob/-/issues"
 _FILE_LINE: Final = re.compile(r'^(\s*File ")([^"]*)(".*)$')
-_EXCEPTION_LINE: Final = re.compile(r"^([A-Za-z_][\w.]*)(?::.*)?$")
+_EXCEPTION_LINE: Final = re.compile(r"^([A-Za-z_][\w.]*)(?::\s?(.*))?$")
+#: Messages of woob's and requests' HTTP errors: "403 Client Error: Forbidden".
+_HTTP_ERROR: Final = re.compile(r"^(\d{3}) (?:Client|Server) Error\b")
 _MARKERS: Final = re.compile(r"^\s+[~^]+[\s~^]*$")
 _REPEATED: Final = re.compile(r"^\s*\[Previous line repeated \d+ more times?\]$")
 _KEPT_LINES: Final = (
@@ -406,9 +398,10 @@ def bug_report_trace(lines: Iterable[str]) -> list[str]:
     """A traceback stripped of everything that may carry personal data.
 
     Kept: the headers of each traceback, frame locations, the one source line
-    of each frame (public module code) with its ``^^^`` markers, and the
-    exception *types*. Dropped: exception messages, their continuation lines
-    and notes, which may quote pages, names or identifiers.
+    of each frame (public module code) with its ``^^^`` markers, the
+    exception *types*, and the status code of HTTP errors (``ClientError:
+    HTTP 403``). Dropped: exception messages, their continuation lines and
+    notes, which may quote pages, names or identifiers.
     """
     kept: list[str] = []
     state = "outside"
@@ -435,7 +428,8 @@ def bug_report_trace(lines: Iterable[str]) -> list[str]:
         elif _REPEATED.match(line):
             kept.append(line.strip())
         elif not line.startswith(" ") and (exception := _EXCEPTION_LINE.match(line)):
-            kept.append(exception.group(1))
+            status = _HTTP_ERROR.match(exception.group(2) or "")
+            kept.append(exception.group(1) + (f": HTTP {status.group(1)}" if status else ""))
             state = "message"
         # Anything else (indented text after a source line, message lines) is dropped.
     return kept[-_MAX_TRACE_LINES:]

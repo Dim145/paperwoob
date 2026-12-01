@@ -356,6 +356,50 @@ def test_bug_report_drops_multiline_messages_and_notes() -> None:
     assert any("boom()" in line for line in kept)  # source lines stay
 
 
+def test_bug_report_keeps_the_status_of_http_errors() -> None:
+    trace = [
+        "Traceback (most recent call last):",
+        '  File "/x/woob_modules/shop/browser.py", line 50, in do_login',
+        "    self.login.go(json=data)",
+        "woob.browser.exceptions.ClientError: 403 Client Error: Forbidden",
+        "During handling of the above exception, another exception occurred:",
+        "requests.exceptions.HTTPError: 500 Server Error: Jane Doe for url: https://x/?a=1",
+        "During handling of the above exception, another exception occurred:",
+        "ValueError: 4031 Client Errors for Jane",
+    ]
+    kept = bug_report_trace(trace)
+    assert "woob.browser.exceptions.ClientError: HTTP 403" in kept
+    assert "requests.exceptions.HTTPError: HTTP 500" in kept
+    assert kept[-1] == "ValueError"
+    assert "Jane" not in "\n".join(kept)
+
+
+def test_module_error_messages_lose_credentials_quoted_in_addresses() -> None:
+    from requests.exceptions import ConnectionError as RequestsConnectionError
+
+    from paperwoob.enums import ErrorKind
+    from paperwoob.providers.woob_errors import classify
+
+    exc = RequestsConnectionError(
+        "HTTPSConnectionPool(host='sso.example', port=443): Max retries exceeded with url:"
+        " /callback?code=AbC123xyz&state=s1 (Caused by NameResolutionError)"
+    )
+    error = classify(exc)
+    assert error.kind is ErrorKind.SITE_UNAVAILABLE
+    assert "AbC123xyz" not in error.message and "state=s1" in error.message
+
+    def module_code() -> None:
+        raise AssertionError("unexpected page https://cas.example/login?ticket=ST-1-AbC123xyz")
+
+    try:
+        module_code()
+    except AssertionError as failure:
+        error = classify(failure)
+    assert error.kind is ErrorKind.MODULE_ERROR
+    assert "AbC123xyz" not in error.message
+    assert not any("AbC123xyz" in line for line in error.traceback or [])
+
+
 def test_tokens_are_masked_everywhere_they_can_be_recognised() -> None:
     from paperwoob.diagnostics import clean_text
 

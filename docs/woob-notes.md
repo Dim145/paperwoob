@@ -133,6 +133,16 @@ supported and reported as an action needed.
 `BrowserSSLError`), `BrowserHTTPError`, `ModuleLoadError`. Mapping:
 `paperwoob.providers.woob_errors.classify`.
 
+HTTP errors (`woob/browser/browsers.py`, `raise_for_status`): 404 raises
+`HTTPNotFound`, other 4xx `ClientError`, 5xx `ServerError` (a
+`BrowserUnavailable`), with the message `"<status> Client Error: <reason>"`
+(or `Server Error`) and no URL, unlike `requests`' own `HTTPError` (`... for
+url: <url>`). Bug reports keep the status only (`ClientError: HTTP 403`).
+Other messages may quote addresses: `requests`' connection errors include
+the path and query string, and modules often put `self.url` in their
+assertions, so the log masking also masks address parameters with a
+credential-like name (`code`, `ticket`, `SAMLResponse`, `sig`...).
+
 ## PDF conversion (WM-43) — verified
 
 `CapDocument.download_document_pdf` has no converter in woob 3.7: it returns
@@ -185,6 +195,26 @@ cross-checks the pinned keyring SHA-256 against real signed artefacts.
   scanners would report). Verification/signing raise `JWTError`.
 - The tarballs contain `__pycache__/` directories: the installer (J4) must
   drop them and only keep sources in the integrity manifest.
+
+## First real accounts (1.0.0, 2026-12-01) — verified
+
+Three failures reported by the maintainer, all in the modules (the
+published versions date from 2025-02-28; the channels `3`, `stable` and
+`unstable` of `updates.woob.tech` serve the same versions):
+
+- `bouygues` 202502281228: `HTTPNotFound` in `handle_otp` after the code was
+  accepted. The OAuth `redirect_uri` (`callback`, on
+  `assets.bouyguestelecom.fr/PICASSO-FRONT/main@0.19.1/...`) now answers 404;
+  woob fixed it on 2026-11-08 (new callback URL, `client_id`
+  `a360.bouyguestelecom.fr`, `tmpl=sasUnique`) but has not published the
+  module yet. paperwoob's interactive flow worked: the code was submitted.
+- `payfit` 202502281228: `ClientError` at `POST /auth/signin`. Every
+  `api.payfit.com` endpoint the module uses answers `403 RBAC: access denied`,
+  even anonymously: the module needs rewriting upstream.
+- `scaleway` 202502281831: `TypeError` in `iter_documents`, which calls
+  `datetime.fromisoformat(invoice["due_date"])`; the billing API
+  (`v2beta1`, `DueDate *time.Time` in Scaleway's SDK) returns `null` for some
+  invoices. To report to woob.
 
 ## Repositories, index and installation (J4) — verified in woob 3.7
 

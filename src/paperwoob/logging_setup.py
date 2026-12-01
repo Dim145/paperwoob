@@ -62,6 +62,17 @@ _CREDENTIAL_HEADER: Final = re.compile(
 )
 _AUTH_HEADER: Final = re.compile(r"(?i)\b(Token|Bearer|Basic)\s{1,8}[A-Za-z0-9._~+/=\-]{8,4096}")
 _API_TOKEN: Final = re.compile(r"(?<![A-Za-z0-9_])pwb_[A-Za-z0-9_\-]{16,256}")
+#: Names of address parameters that carry a credential. Wider than for
+#: ``key=value`` text: one-time codes and tickets of OAuth, CAS or SAML logins
+#: and signed links travel in addresses, and modules quote addresses in their
+#: error messages.
+SENSITIVE_PARAMETER_NAME: Final = re.compile(
+    r"(?i)(pass|pwd|secret|token|auth|session|sess_?id|cookie|otp|pin|cvv|csrf|xsrf|"
+    r"code|key|signature|credential|nonce|assertion|ticket|saml|^sig$)"
+)
+#: ``name=value`` after ``?``, ``&``, ``#`` or ``;`` (query strings, fragments,
+#: matrix parameters, cookies, form bodies).
+_URL_PARAMETER: Final = re.compile(r"(?<=[?&#;])([^=&;#\s\"'<>]{1,128})=([^&;#\s\"'<>]*)")
 _URL_CREDENTIALS: Final = re.compile(
     r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]{0,31}://[^/\s:@]{0,256}:)[^/\s@]{1,1024}@"
 )
@@ -73,6 +84,11 @@ def is_sensitive_name(name: str) -> bool:
     if _SENSITIVE_SUBSTRINGS.search(lowered):
         return True
     return any(segment in _SENSITIVE_SEGMENTS for segment in _SEGMENT_SPLIT.split(lowered))
+
+
+def _mask_url_parameter(match: re.Match[str]) -> str:
+    name = match.group(1)
+    return f"{name}={MASK}" if SENSITIVE_PARAMETER_NAME.search(name) else match.group(0)
 
 
 def _mask_key_value(match: re.Match[str], depth: int = 0) -> str:
@@ -140,6 +156,7 @@ def redact(text: str, extra_secrets: Iterable[str] = ()) -> str:
     text = _AUTH_HEADER.sub(rf"\1 {MASK}", text)
     text = _API_TOKEN.sub(MASK, text)
     text = _URL_CREDENTIALS.sub(rf"\1{MASK}@", text)
+    text = _URL_PARAMETER.sub(_mask_url_parameter, text)
     text = _JSON_PAIR.sub(_mask_json_pair, text)
     text = _QUOTED_KEY_VALUE.sub(_mask_quoted_key_value, text)
     return _KEY_VALUE.sub(_mask_key_value, text)

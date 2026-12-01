@@ -15,8 +15,9 @@ website).
 
 | Module | Service | Installation | Real account | Notes |
 |---|---|---|---|---|
-| `bouygues` | Bouygues Telecom (bills) | ✔ woob 3.7, 2026-11-30 | to confirm (acceptance criterion 3) | Needs `python-jose` for reading a token's claims: paperwoob provides a minimal, verification-free replacement in the workers only (see [woob notes](woob-notes.md)). |
-| `payfit` | PayFit (payslips) | ✔ woob 3.7, 2026-11-30 | to confirm (acceptance criterion 3) | If the website asks for a verification code, use **Log in** on the account page. |
+| `bouygues` | Bouygues Telecom (bills) | ✔ woob 3.7, 2026-11-30 | ✘ 2026-12-01: fails after the verification code (`HTTPNotFound`) | The website moved its login callback; woob fixed the module on 2026-11-08 but has not published it yet: the daily check installs it once published (update policy `auto`). Needs `python-jose` for reading a token's claims: paperwoob provides a minimal, verification-free replacement in the workers only (see [woob notes](woob-notes.md)). |
+| `payfit` | PayFit (payslips) | ✔ woob 3.7, 2026-11-30 | ✘ 2026-12-01: login refused (`ClientError: HTTP 403`) | PayFit closed the API the module uses (every endpoint answers 403): the module has to be rewritten by woob. |
+| `scaleway` | Scaleway (invoices) | ✔ woob 3.7, 2026-12-01 | ✘ 2026-12-01: `TypeError` | The module fails on invoices without a due date, which Scaleway's API returns for some invoices: to be fixed by woob. |
 | `ameli` | Assurance Maladie (statements) | ✔ woob 3.7, 2026-11-30 | — | Installs `franceconnect` with it. |
 
 ## Reporting a module

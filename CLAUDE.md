@@ -628,6 +628,19 @@ Spec 11 (PK-01..08), 12.1 (ZAP, Playwright, secret-leak test), 12.2
   installs cosign 3, whose bundle format cosign 2 cannot find:
   `docs/verify.md` now asks for cosign 3.
 
+## 1.0.1 (2026-12-01)
+
+First real accounts (maintainer): `bouygues`, `payfit` and `scaleway` fail,
+all three in the modules (details in `docs/woob-notes.md`, "First real
+accounts"; status in `docs/modules.md`): bouygues' OAuth callback moved
+(fixed upstream on 2026-11-08, not published), PayFit's API answers 403 to
+everything, Scaleway's API returns `null` due dates. Found on the way and
+fixed: `redact()` did not mask one-time credentials in addresses (`code`,
+`ticket`, `SAMLResponse`, `sig`...) outside diagnostics, although modules
+and `requests` connection errors quote addresses in messages; bug reports
+dropped the HTTP status (woob's messages are `403 Client Error: Forbidden`,
+without URL): kept as `ClientError: HTTP 403`.
+
 ## Verified Paperless facts: `docs/paperless-notes.md`
 
 ## Verified woob facts (details in `docs/woob-notes.md`)

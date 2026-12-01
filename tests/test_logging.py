@@ -82,6 +82,29 @@ def test_harmless_pairs_are_kept(line: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("line", "secret"),
+    [
+        ("redirected to https://sso.example/cb?code=AbC123xyz&state=s1", "AbC123xyz"),
+        ("https://sso.example/cb#code=AbC123xyz&state=s1", "AbC123xyz"),
+        ("https://cas.example/login;jsessionid=AbC123xyz?service=x", "AbC123xyz"),
+        ("Max retries exceeded with url: /login?ticket=ST-1-AbC123xyz (Caused by x)", "ST-1-AbC"),
+        ("https://idp.example/sso?SAMLResponse=AbC123xyz&RelayState=r", "AbC123xyz"),
+        ("https://files.example/doc.pdf?sv=1&sig=AbC123xyz", "AbC123xyz"),
+        ("https://bucket.example/x?X-Amz-Signature=AbC123xyz", "AbC123xyz"),
+    ],
+)
+def test_credentials_in_addresses_are_masked(line: str, secret: str) -> None:
+    out = redact(line)
+    assert secret not in out
+    assert MASK in out
+
+
+def test_harmless_address_parameters_are_kept() -> None:
+    line = "GET https://shop.example/invoices?page=2&sort=date#state=s1 404"
+    assert redact(line) == line
+
+
+@pytest.mark.parametrize(
     ("name", "sensitive"),
     [
         ("password", True),

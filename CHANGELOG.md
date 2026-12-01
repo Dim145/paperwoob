@@ -6,11 +6,29 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-01
+
+### Security
+
+- Log and message masking also covers address parameters with a
+  credential-like name (`code`, `ticket`, `SAMLResponse`, `sig`, `key`,
+  `nonce`…), in query strings, fragments and matrix parameters: one-time
+  login codes and tickets quoted by a module or by a connection error no
+  longer reach the run messages, run logs or service log in clear. This
+  masking was only applied to diagnostic archives.
+
+### Changed
+
+- Bug reports keep the status code of HTTP errors (`ClientError: HTTP
+  403`), still without the message, so that woob's maintainers can tell a
+  closed API from a moved page.
+
 ### Fixed
 
 - `docs/verify.md` asks for cosign 3: release signatures use Sigstore's
   bundle format, which cosign 2 does not find.
-- The reference Compose file names the 1.0.0 image by its real digest.
+- The reference Compose file names a published image by its digest instead
+  of a placeholder.
 
 ## [1.0.0] - 2026-11-30
 

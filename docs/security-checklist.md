@@ -5,7 +5,7 @@ requirement (ES-62). It is reviewed before each minor release and its result is
 copied into the release notes. Status values: **done**, **partial** (what is
 missing is stated), **planned** (milestone).
 
-Last review: milestone J6, 2026-11-30, for release 1.0.0.
+Last review: milestone J6, 2026-11-30, for release 1.0.0; ES-06 updated for 1.0.1.
 
 ## Secrets and encryption
 
@@ -16,7 +16,7 @@ Last review: milestone J6, 2026-11-30, for release 1.0.0.
 | ES-03 | Decrypt at use time; workers get only their account's secrets via stdin | done | `AccountService.params` decrypts per synchronisation; secrets only in the `open` frame on stdin; never on the command line (test) |
 | ES-04 | argon2id, TOTP secret encrypted, hashed recovery codes and API tokens, constant-time comparisons | done | `paperwoob.auth.passwords` (argon2id, dummy verification for unknown users), TOTP secret in the vault (purpose AUTH), replay refused (last step stored), recovery codes of ~99 bits stored as SHA-256, `hmac.compare_digest` everywhere. API tokens (`paperwoob.api_tokens`): `pwb_<8 hex>_<256 random bits>`, only the SHA-256 stored, shown once, prefix shown and audited, scope `sync`, revocable, constant-time comparison including for unknown prefixes |
 | ES-05 | Secrets never sent to the browser nor in URLs | done | Secret fields shown as “set”, never re-rendered; secrets typed before a connection test kept server-side in memory (opaque draft key, 15 min); tests check the password never appears in pages |
-| ES-06 | Log masking: known secrets, sensitive names, token patterns; no locals in tracebacks | done | `paperwoob.logging_setup` (linear-time patterns); worker side masks its parameters and 2FA answers; main side re-masks worker stderr with the account's values and session strings before storing run logs; module tracebacks are masked and bounded |
+| ES-06 | Log masking: known secrets, sensitive names, token patterns; no locals in tracebacks | done | `paperwoob.logging_setup` (linear-time patterns; since 1.0.1 also address parameters with a credential-like name: OAuth codes, CAS tickets, signed links); worker side masks its parameters and 2FA answers; main side re-masks worker stderr with the account's values and session strings before storing run logs; module tracebacks are masked and bounded |
 | ES-07 | No home-made cryptography | done | `cryptography` (AES-256-GCM, HKDF), `argon2-cffi`, `pyotp`, stdlib `secrets`/`hmac`/`hashlib`; signatures checked by `gpgv` |
 
 ## Isolation of woob modules
