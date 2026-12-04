@@ -28,19 +28,19 @@ candidate image.
 
 For `bouygues` and `payfit`, from the interface only:
 
-- [ ] **woob modules**: the module installs from the catalogue (signature
+- [x] **woob modules**: the module installs from the catalogue (signature
       verified, no warning).
-- [ ] **Add an account**: every parameter of the generated form is
+- [x] **Add an account**: every parameter of the generated form is
       understandable; **Test the connection** succeeds (or asks for a
       verification, answered with **Log in**).
-- [ ] The first synchronisation imports the available history into
+- [x] The first synchronisation imports the available history into
       Paperless with the right correspondent, type, tags, date, title and
       custom fields.
-- [ ] A second synchronisation imports nothing.
-- [ ] If the site asks for a code: the notification arrives, **Log in**
+- [x] A second synchronisation imports nothing.
+- [x] If the site asks for a code: the notification arrives, **Log in**
       works, and the next scheduled run succeeds without asking again (as
       long as the website keeps the session).
-- [ ] The run log, the audit log and the service log show no password, no
+- [x] The run log, the audit log and the service log show no password, no
       code and no session cookie.
 
 Record the module versions, the date and the result in
@@ -48,15 +48,15 @@ Record the module versions, the date and the result in
 
 ### Modules (criterion 7)
 
-- [ ] Update a module (policy `notify`, then **Update**), freeze it, roll it
+- [x] Update a module (policy `notify`, then **Update**), freeze it, roll it
       back, restore it, remove it.
-- [ ] Change a parameter of an account, including an advanced one.
+- [x] Change a parameter of an account, including an advanced one.
 
 ### Release (criteria 1 and 11)
 
-- [ ] Start the published image on an arm64 machine (or NAS) with the
+- [x] Start the published image on an arm64 machine (or NAS) with the
       reference file.
-- [ ] Verify the signature and the provenance as described in
+- [x] Verify the signature and the provenance as described in
       [verify.md](verify.md).
-- [ ] Review [security-checklist.md](security-checklist.md) (ES-62) and copy
+- [x] Review [security-checklist.md](security-checklist.md) (ES-62) and copy
       its summary into the release notes.

@@ -116,7 +116,7 @@ design tokens).
 - Each worker loads modules from exactly one directory; local unsigned
   directories (`--modules-dir`) require `PAPERWOOB_ALLOW_UNSIGNED_REPOSITORIES`.
 
-## Decisions taken during J2 (to confirm with the maintainer)
+## Decisions taken during J2 (confirmed by the maintainer on 2026-12-04)
 
 - Supported Paperless: 3.x only (API version 10).
 - paperwoob looks up documents by SHA-256 before uploading (optional
