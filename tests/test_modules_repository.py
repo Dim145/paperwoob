@@ -351,3 +351,14 @@ def test_socks_proxies_are_refused_cleanly(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("ALL_PROXY", "socks5://proxy.example:1080")
     with pytest.raises(RepositoryUnavailableError, match="http:// and https:// proxies"):
         RepositoryClient()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://a..b/", f"https://{'a' * 70}.example/", "https://other.example/\x1b[31m/"],
+)
+def test_malformed_addresses_are_errors(url: str) -> None:
+    """Refused before any connection, and never quoted in the message."""
+    with RepositoryClient() as client, pytest.raises(RepositoryUnavailableError) as caught:
+        client.download(url, max_bytes=10)
+    assert str(caught.value) == "the address is invalid"

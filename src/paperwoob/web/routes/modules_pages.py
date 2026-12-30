@@ -312,6 +312,7 @@ def _page(
     errors: list[str] | None = None,
     status_code: int = 200,
     preview: dict[str, Any] | None = None,
+    typed: dict[str, Any] | None = None,
 ) -> Response:
     tab = tab if tab in TABS else "installed"
     ensure_official_repository(ctx.db, ctx.settings)
@@ -351,6 +352,7 @@ def _page(
         status_code=status_code,
         tab="repositories" if preview else tab,
         preview=preview,
+        typed=typed or {"url": "", "priority": 10},
         module_counts=module_counts,
         modules=modules,
         account_counts=_account_counts(ctx),
@@ -392,6 +394,8 @@ def modules_page(ctx: CtxDep, tab: str = "installed") -> Response:
 def _failed(ctx: Ctx, tab: str, exc: Exception) -> Response:
     ctx.db.rollback()
     reason = exc.message if isinstance(exc, ProviderError) else str(exc)
+    # %r: addresses and archive names must not write control characters.
+    logger.warning("module operation failed: %s: %r", type(exc).__name__, reason)
     return _page(
         ctx,
         tab=tab,
@@ -727,12 +731,17 @@ def add_repository(ctx: CtxDep) -> Response:
     except ValueError:
         url = ""
         errors.append(ctx.t.gettext("Give the https:// address of a woob repository."))
+        # The address itself is not logged: it may hold credentials.
+        logger.warning(
+            "repository not added: not an https:// address without credentials, query or fragment"
+        )
     try:
         priority = max(-100, min(int(ctx.form.get("priority") or "10"), 100))
     except ValueError:
         priority = 10
     if url and ctx.db.scalar(select(Repository.id).where(Repository.url == url)):
         errors.append(ctx.t.gettext("This repository is already in the list."))
+        logger.warning("repository not added: %r is already in the list", url)
     fingerprint = ctx.form.get("fingerprint").strip().lower()
     confirmed = ctx.form.bool("confirm")
     if not errors and not (_HEX64.match(fingerprint) and confirmed):
@@ -743,6 +752,7 @@ def add_repository(ctx: CtxDep) -> Response:
                 keyring = client.download(url + KEYRING, max_bytes=MAX_KEYRING_BYTES)
         except RepositoryError as exc:
             errors.append(ctx.t.gettext("The operation failed: {reason}", reason=str(exc)))
+            logger.warning("repository not added: %r", str(exc))
         else:
             preview = {
                 "url": url,
@@ -751,7 +761,8 @@ def add_repository(ctx: CtxDep) -> Response:
             }
             return _page(ctx, tab="repositories", errors=errors, preview=preview)
     if errors:
-        return _page(ctx, tab="repositories", errors=errors, status_code=400)
+        typed = {"url": ctx.form.get("url"), "priority": priority}
+        return _page(ctx, tab="repositories", errors=errors, status_code=400, typed=typed)
     repository = Repository(
         url=url,
         kind=RepositoryKind.SIGNED,

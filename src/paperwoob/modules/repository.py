@@ -181,6 +181,9 @@ class RepositoryClient:
                     if size > max_bytes:
                         raise RepositoryUnavailableError(f"{url}: larger than {max_bytes} bytes")
                     chunks.append(chunk)
+        except (httpx.InvalidURL, UnicodeError):
+            # Control characters, empty or too long host labels...
+            raise RepositoryUnavailableError("the address is invalid") from None
         except httpx.TimeoutException:
             raise RepositoryUnavailableError(f"{url}: timed out") from None
         except httpx.HTTPError as exc:

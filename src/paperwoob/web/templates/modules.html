@@ -273,8 +273,8 @@
     <form class="form" method="post" action="/modules/repositories">
       {{ m.csrf() }}
       <p class="t-small t-muted">{{ _("Only add a repository you trust: its modules run with access to the websites of your accounts. Its keyring is pinned by its SHA-256 and its index must be signed.") }}</p>
-      {{ m.field_text("url", _("Address (https://)"), required=true, autocomplete="off") }}
-      {{ m.field_text("priority", _("Priority"), value="10", type="number") }}
+      {{ m.field_text("url", _("Address (https://)"), value=typed.url, required=true, autocomplete="off") }}
+      {{ m.field_text("priority", _("Priority"), value=typed.priority, type="number") }}
       <div class="actions"><button class="btn" type="submit">{{ _("Check its keyring") }}</button></div>
     </form>
   </div></div>

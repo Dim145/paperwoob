@@ -6,6 +6,23 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-30
+
+### Fixed
+
+- Adding a module repository: when the address is refused, the form keeps it
+  (and the priority), and the reason is written to the service log. An
+  address with an invisible character shows an error instead of a server
+  error.
+- The reason of a failed module operation (installation, update, rollback...)
+  is also written to the service log.
+
+### Added
+
+- Documentation of an optional signed store for modules that woob fixed but
+  has not published yet, or that are patched meanwhile
+  (`docs/modules.md`, "Additional store").
+
 ## [1.0.2] - 2026-12-30
 
 ### Security

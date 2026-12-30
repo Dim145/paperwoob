@@ -184,18 +184,56 @@ def test_code_changes_need_a_recent_reauthentication(web: Web) -> None:
     assert 'aria-pressed="true">Notify only' in ui.get("/modules").text
 
 
-def test_operation_errors_are_shown(web: Web) -> None:
+def test_operation_errors_are_shown(web: Web, caplog: pytest.LogCaptureFixture) -> None:
     ui = web.ui
     ui.post("/modules/check")
     ui.get("/modules")
     failed = ui.post("/modules/future/install")
     assert failed.status_code == 409
     assert "The operation failed" in failed.text and "another woob version" in failed.text
+    assert any("another woob version" in r.getMessage() for r in caplog.records)
     web.repo.keyring = b"replaced keyring"
     refused = ui.post("/modules/check")
     assert refused.status_code == 502
     assert "keyring refused" in refused.text
     assert "Last check failed" in ui.get("/modules").text
+
+
+def test_a_refused_repository_keeps_the_form_and_is_logged(
+    web: Web, caplog: pytest.LogCaptureFixture
+) -> None:
+    ui = web.ui
+    web.router.route(host="git.example").respond(404)
+
+    def refused(address: str) -> tuple[str, str]:
+        caplog.clear()
+        page = ui.post("/modules/repositories", {"url": address, "priority": "20"})
+        assert page.status_code == 400
+        assert 'name="priority" value="20"' in page.text
+        return page.text, "\n".join(r.getMessage() for r in caplog.records)
+
+    # The page of a git repository is not a woob repository.
+    page, log = refused("https://git.example/me/store")
+    assert "trusted.gpg: HTTP 404" in page
+    assert 'name="url" value="https://git.example/me/store"' in page
+    assert "repository not added: 'https://git.example/me/store/trusted.gpg: HTTP 404'" in log
+
+    # An address may hold credentials: its refusal is logged without it.
+    password = strong_password()
+    _, log = refused(f"https://me:{password}@git.example/")
+    assert "repository not added: not an https:// address" in log
+    assert password not in log and "git.example" not in log
+
+    page, log = refused(OFFICIAL)
+    assert "already in the list" in page and "already in the list" in log
+
+    # Control characters give an error, not a server error nor a forged line.
+    page, log = refused("https://git.example/\x1b[31m/")
+    assert "the address is invalid" in page and "\x1b" not in log
+
+    # The typed address is escaped.
+    page, _ = refused('http://"><script>alert(1)</script>')
+    assert "<script>alert(1)" not in page
 
 
 def test_third_party_repositories(web: Web) -> None:
