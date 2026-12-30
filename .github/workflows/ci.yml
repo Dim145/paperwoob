@@ -79,10 +79,13 @@ jobs:
       - run: uv sync --python 3.12
       - name: bandit
         run: uv run bandit -c pyproject.toml -r src
+      # CVE-2026-137940 (Pillow ImageMath): no fixed release, code never reached,
+      # see docs/threat-model.md. Remove the exception with Pillow 13.1.0.
       - name: pip-audit (runtime dependencies, hash-pinned)
         run: |
           uv export --no-dev --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
           uvx --python 3.12 pip-audit==2.10.1 --strict --disable-pip --require-hashes \
+            --ignore-vuln CVE-2026-137940 \
             -r "$RUNNER_TEMP/requirements.txt"
       - name: gitleaks
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0

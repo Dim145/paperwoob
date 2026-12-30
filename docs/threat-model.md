@@ -89,8 +89,45 @@ relies on were checked against how it is used:
   `server_hostname` skips hostname checks). The HTTP clients use
   `wrap_socket` with the host name; the only `wrap_bio` use (httpcore
   TLS-in-TLS through an HTTPS proxy) passes the host name as well.
+- **CVE-2026-103995** (CPython `http.client` accepts negative chunk sizes;
+  reviewed 2026-12-30, no Debian 13 update planned). It is the counterpart of
+  the urllib3 issue fixed in 1.0.2, for code reading a response in pieces
+  through `http.client` itself. requests reads chunked responses with
+  urllib3's own parser, httpx does not use `http.client`, and paperwoob only
+  uses it for the health check of its own server.
 - The others (expat, sqlite FTS5 and sessions, ncurses, util-linux, OpenSSL
   QUIC, `html.parser` CPU) concern features paperwoob does not expose to
   untrusted input in the main process (no XML parsing, no FTS5 or session
   extension, no terminal UI, no QUIC); module code that parses untrusted
   HTML runs in confined workers. They are re-checked at every image update.
+
+## Unfixed vulnerabilities of Python dependencies (reviewed 2026-12-30)
+
+Pillow 13.0.0 is a dependency of woob and has two known vulnerabilities
+without a fixed release. Both fixes are merged upstream and expected in
+Pillow 13.1.0 (planned for 2027-01-02), to be taken once it is older than the
+7-day cooldown. The main process never loads Pillow; in the workers, woob and
+its official modules (development branch searched on 2026-12-30) use it to
+read and compare images such as virtual keyboards and captchas, and to draw a
+debugging view of PDF tables.
+
+- **CVE-2026-111497** (out-of-bounds write in the Brotli decoder, critical).
+  The Pillow wheels bundle `libbrotlidec` 1.2.0, only for FreeType to
+  decompress WOFF2 fonts. Reaching it takes a call to `ImageFont` with a
+  WOFF2 file received from a website: neither woob nor any official module
+  loads a font, opening an image never does, and Pillow's built-in font is
+  TrueType. HTTP responses are not concerned: no Brotli package for Python is
+  installed, so urllib3 does not decode `Content-Encoding: br`.
+- **CVE-2026-137940** (`ImageMath` division or modulo by -1 stops the
+  process, medium). Neither woob nor any official module uses `ImageMath`.
+  The worst case is a crashed worker, reported as a failed run. pip-audit
+  ignores this identifier only (`ci.yml`, exception validated by the
+  maintainer on 2026-12-30), until Pillow 13.1.0 is taken.
+
+A module that reached this code on purpose would be a malicious module, which
+already runs arbitrary code in its worker: see the threats in scope above.
+
+pip-audit only knows the second one, because the first belongs to a bundled C
+library, and it did not know the urllib3 issues fixed in 1.0.2 when they were
+reviewed: the Brotli and negative chunk size reports came from semgrep's
+supply-chain rules.

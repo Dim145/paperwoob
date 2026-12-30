@@ -6,6 +6,32 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-30
+
+### Security
+
+- urllib3 2.8.1 (was 2.8.0). A website visited by a worker, or a
+  notification server, could make paperwoob use memory without limit: with
+  a negative chunk size (CVE-2026-141414) or with a small response made of
+  several gzip members (CVE-2026-141413). Workers are stopped by their own
+  memory limit; for notifications, only the memory limit of the container
+  applied. The two other issues fixed by this version (CVE-2026-141412,
+  CVE-2026-141415) do not concern paperwoob.
+- Base images updated: OpenSSL 3.5.10 (CVE-2026-107494, CVE-2026-124709) and
+  glibc 2.41-12+deb13u6 (CVE-2026-136270), reported by the weekly scan of
+  1.0.1. paperwoob was not exposed: it does not use QUIC, and the glibc issue
+  needs a setuid program, which the image does not contain.
+- The two known vulnerabilities of Pillow 13.0.0, which have no fixed
+  release yet, are assessed in `docs/threat-model.md`: the bundled Brotli
+  1.2.0 (CVE-2026-111497) and `ImageMath` (CVE-2026-137940). Neither
+  paperwoob, woob nor its official modules reach the vulnerable code.
+
+### Fixed
+
+- In rare cases, a response made of several gzip members was read with
+  repeated data (same urllib3 fix), which could corrupt a downloaded
+  document.
+
 ## [1.0.1] - 2026-12-01
 
 ### Security
