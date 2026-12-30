@@ -9,7 +9,7 @@
 #   4. Adapt the environment block and the published address below.
 services:
   paperwoob:
-    image: ghcr.io/dim145/paperwoob:1.0.2@sha256:4ef8444c0c445dc33e487a9707bb7e8d173103d33bea96053280c0ab087396a5
+    image: ghcr.io/dim145/paperwoob:1.0.3@sha256:c622814e6b5767add1435927ab50db5306071da6f17e288971d4eaf5f8130962
     user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
