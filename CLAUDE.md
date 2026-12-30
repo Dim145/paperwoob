@@ -672,7 +672,10 @@ a module with a real account before it is published.
 - Keyring SHA-256:
   `11f07768431786c3287c5ec3f707223c115320d64cfb001bc096a5fb0f3b28f5`.
 - The published store was checked with paperwoob's own code (HTTPS, `gpgv`,
-  installation, worker, integrity); real accounts are still to be tried.
+  installation, worker, integrity). `payfit` and `scaleway` work with real
+  accounts (2026-12-30); `bouygues` is still to be tried. Both fixes are
+  proposed to woob (merge requests 1184 and 1185): once merged and published
+  there, remove the modules from the store.
 
 ## Verified Paperless facts: `docs/paperless-notes.md`
 
