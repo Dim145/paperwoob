@@ -654,8 +654,10 @@ refusals and failed module operations are written to the service log, with
 Separate repository `github.com/Dim145/paperwoob-modules` (local clone next to
 this one), served at `https://dim145.github.io/paperwoob-modules/`: a signed
 woob repository with a few modules only, those fixed in woob's git but not in
-its official store (`bouygues`) or patched by us (`scaleway`). PayFit is a
-separate piece of work (rewrite, needs a capture of the current site).
+its official store (`bouygues`) or patched by us (`scaleway`, `payfit`). `payfit`
+is a rewrite (Auth0 login with a code, current API), checked with a real
+account on 2026-12-30; `scripts/try-module.sh MODULE` there tries
+a module with a real account before it is published.
 
 - paperwoob does **not** read woob's git directly: commits carry no single
   project key (CT-02) and `master` targets a newer core. The store follows that

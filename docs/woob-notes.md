@@ -211,6 +211,25 @@ published versions date from 2025-02-28; the channels `3`, `stable` and
 - `payfit` 202502281228: `ClientError` at `POST /auth/signin`. Every
   `api.payfit.com` endpoint the module uses answers `403 RBAC: access denied`,
   even anonymously: the module needs rewriting upstream.
+  What the site does now, read in its public web application on 2026-12-30
+  (confirmed with a real account that day, one employer, `signMethod` excepted):
+  - every address of `api.payfit.com`, old or new, answers `403 RBAC: access
+    denied` without a token: this only proves that the old login is closed,
+    not each old address;
+  - login: Auth0 (`login.payfit.com`), authorization code with PKCE, audience
+    `https://api.payfit.com`, redirect to `https://app.payfit.com`; e-mail
+    first, then the password, then a code depending on the account. No
+    CAPTCHA announced by the login page that day. The access token is sent as
+    a `Bearer` header;
+  - employers: `GET individuals-bff/accounts`; one is selected, even when it is
+    the only one, by a new `/authorize` with an `accountChoice` parameter: the
+    whole entry of that list as JSON. Its `account` part alone is ignored
+    without any error, and payslips then answer `401 connected user is not an
+    employee` (seen with a real account on 2026-12-30);
+  - payslips: `GET payroll-bff/employee-space/payslip/definitive?employeeId=`
+    (`payYear`, `payMonth`, `payPeriod`, `payslipFileId`...);
+  - PDF: `GET files/file/<payslipFileId>/presigned-url?attachment=1` (`url`,
+    `signMethod`).
 - `scaleway` 202502281831: `TypeError` in `iter_documents`, which calls
   `datetime.fromisoformat(invoice["due_date"])`; the billing API
   (`v2beta1`, `DueDate *time.Time` in Scaleway's SDK) returns `null` for some
