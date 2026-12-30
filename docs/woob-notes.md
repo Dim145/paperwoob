@@ -214,7 +214,10 @@ published versions date from 2025-02-28; the channels `3`, `stable` and
 - `scaleway` 202502281831: `TypeError` in `iter_documents`, which calls
   `datetime.fromisoformat(invoice["due_date"])`; the billing API
   (`v2beta1`, `DueDate *time.Time` in Scaleway's SDK) returns `null` for some
-  invoices. To report to woob.
+  invoices. To report to woob. Also seen in the module (2026-12-30): the API
+  is paginated with `page`/`page_size`, the module sends `per_page` and reads
+  one page only; it sets the decimal precision to 6 digits, which rounds
+  amounts from 10,000.00. Fixed by a patch in `paperwoob-modules`.
 
 ## Repositories, index and installation (J4) — verified in woob 3.7
 

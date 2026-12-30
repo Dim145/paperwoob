@@ -641,6 +641,37 @@ and `requests` connection errors quote addresses in messages; bug reports
 dropped the HTTP status (woob's messages are `403 Client Error: Forbidden`,
 without URL): kept as `ClientError: HTTP 403`.
 
+## 1.0.2 and 1.0.3 (2026-12-30)
+
+1.0.2: urllib3 2.8.1 and updated base images; Pillow 13.0.0 assessed in
+`docs/threat-model.md` (pip-audit ignores CVE-2026-137940 until 13.1.0).
+1.0.3: the form adding a repository keeps what was typed when it is refused;
+refusals and failed module operations are written to the service log, with
+`%r` and never with an address that may hold credentials.
+
+## Module store (decided and published on 2026-12-30)
+
+Separate repository `github.com/Dim145/paperwoob-modules` (local clone next to
+this one), served at `https://dim145.github.io/paperwoob-modules/`: a signed
+woob repository with a few modules only, those fixed in woob's git but not in
+its official store (`bouygues`) or patched by us (`scaleway`). PayFit is a
+separate piece of work (rewrite, needs a capture of the current site).
+
+- paperwoob does **not** read woob's git directly: commits carry no single
+  project key (CT-02) and `master` targets a newer core. The store follows that
+  git twice a month (1st and 15th, or by hand) through a reviewed pull request.
+- Used like any third-party repository (WM-12):
+  `PAPERWOOB_ALLOW_CUSTOM_REPOSITORIES`, priority above 0. Its version hides
+  the official one, so modules leave it once woob publishes the same files.
+- The signing key lives in a GitHub environment (`signing`) approved by the
+  maintainer; the job that uses it never runs module code.
+- When the woob version of the image changes, change it there too
+  (`pyproject.toml`).
+- Keyring SHA-256:
+  `11f07768431786c3287c5ec3f707223c115320d64cfb001bc096a5fb0f3b28f5`.
+- The published store was checked with paperwoob's own code (HTTPS, `gpgv`,
+  installation, worker, integrity); real accounts are still to be tried.
+
 ## Verified Paperless facts: `docs/paperless-notes.md`
 
 ## Verified woob facts (details in `docs/woob-notes.md`)
